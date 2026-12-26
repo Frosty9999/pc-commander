@@ -7,22 +7,18 @@ Control and monitor a Windows 11 PC from an iPhone.
 
 ## 1. Start the agent on the PC
 
-On the PC, open PowerShell (press Win, type "PowerShell", Enter) and paste this one line:
+On the PC, click Start, type `PowerShell`, press Enter, and paste this one line:
 
 ```powershell
-cd $env:USERPROFILE\Downloads; irm https://raw.githubusercontent.com/Frosty9999/pc-commander/main/server/pc_commander_server.py -OutFile pc_commander_server.py; python pc_commander_server.py
+irm https://raw.githubusercontent.com/Frosty9999/pc-commander/main/server/setup.ps1 | iex
 ```
 
-It downloads the agent into your Downloads folder and starts it. If Windows says
-`python` is not recognized, install Python first with
-`winget install Python.Python.3.12`, close and reopen PowerShell, then run the line
-again (or use `py` instead of `python`).
+That installs Python if it is missing, downloads the agent into
+`%USERPROFILE%\PCCommander`, optionally installs `psutil` for richer stats, and starts
+the agent.
 
-After the first run, the file is already in Downloads and you can restart the agent with:
-
-```powershell
-cd $env:USERPROFILE\Downloads; python pc_commander_server.py
-```
+After the first run, `%USERPROFILE%\PCCommander\start_agent.bat` restarts it — double-click
+it, or copy a shortcut into `shell:startup` so it runs at login.
 
 The agent creates `config.json` next to itself with a random pairing token and prints the
 address(es) and token. Press `Ctrl+C` to stop.
