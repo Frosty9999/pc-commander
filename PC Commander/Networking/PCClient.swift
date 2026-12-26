@@ -1,0 +1,102 @@
+//
+//  PCClient.swift
+//  PC Commander
+//
+
+import Foundation
+
+/// Talks to the Python agent running on the PC.
+struct PCClient {
+    let baseURL: URL
+    let token: String
+
+    // MARK: - Address handling
+
+    /// Accepts "100.64.0.5:8765", "http://100.64.0.5:8765", or a bare host.
+    static func makeBaseURL(from input: String) -> URL? {
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if !text.contains("://") {
+            text = "http://" + text
+        }
+        guard var components = URLComponents(string: text) else { return nil }
+        if components.scheme != "http" && components.scheme != "https" { return nil }
+        guard let host = components.host, !host.isEmpty else { return nil }
+        if components.port == nil {
+            components.port = 8765
+        }
+        return components.url
+    }
+
+    // MARK: - Requests
+
+    private func request(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
+        guard let url = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)?.url else {
+            throw PCError.badAddress
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 6
+        request.setValue(token, forHTTPHeaderField: "X-PC-Token")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw PCError.transport(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw PCError.transport("No response from the PC.")
+        }
+        if http.statusCode == 401 { throw PCError.unauthorized }
+        guard (200..<300).contains(http.statusCode) else {
+            if let action = try? JSONDecoder().decode(ActionResponse.self, from: data),
+               let message = action.error {
+                throw PCError.server(message)
+            }
+            throw PCError.server("PC returned status \(http.statusCode).")
+        }
+        return data
+    }
+
+    func ping() async throws {
+        let _ = try await request("/api/ping")
+    }
+
+    func status() async throws -> ServerSnapshot {
+        let data = try await request("/api/status")
+        return try decode(ServerSnapshot.self, from: data)
+    }
+
+    func downloads() async throws -> DownloadsResponse {
+        let data = try await request("/api/downloads")
+        return try decode(DownloadsResponse.self, from: data)
+    }
+
+    func config() async throws -> ServerInfo {
+        let data = try await request("/api/config")
+        return try decode(ServerInfo.self, from: data)
+    }
+
+    func action(_ name: String) async throws -> String {
+        let body = try JSONSerialization.data(withJSONObject: ["action": name])
+        let data = try await request("/api/action", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Action failed.") }
+        return decoded.message ?? "Done"
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(type, from: data)
+        } catch {
+            throw PCError.transport("Unexpected reply from the PC.")
+        }
+    }
+}

@@ -19,6 +19,13 @@
 		<integer>1</integer>
 		<integer>2</integer>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>PC Commander connects to your PC on your local network or over Tailscale to show live stats and control it.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations~ipad</key>

@@ -1,0 +1,219 @@
+//
+//  HomeView.swift
+//  PC Commander
+//
+
+import SwiftUI
+
+struct HomeView: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background.ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 14) {
+                        statusBanner
+
+                        if let snap = app.snapshot {
+                            cpuCard(snap)
+                            memoryCard(snap)
+                            if !snap.disks.isEmpty { disksCard(snap) }
+                            networkCard(snap)
+                            infoCard(snap)
+                        } else if !app.isReachable {
+                            offlineCard
+                        }
+                    }
+                    .padding(16)
+                }
+                .refreshable { await app.refresh() }
+            }
+            .navigationTitle("Home")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    // MARK: - Status
+
+    private var statusBanner: some View {
+        Card {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(app.isReachable ? Theme.green : Theme.red)
+                    .frame(width: 10, height: 10)
+                    .shadow(color: (app.isReachable ? Theme.green : Theme.red).opacity(0.8), radius: 6)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.isReachable ? (app.snapshot?.host ?? "PC") : "Offline")
+                        .font(.headline)
+                    Text(app.isReachable ? "Live · updates every 1.5s" : (app.lastError ?? "Trying to reach the PC…"))
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                        .lineLimit(2)
+                }
+                Spacer()
+                if app.isReachable, let snap = app.snapshot {
+                    Text(snap.os)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Theme.blue.opacity(0.2)))
+                        .foregroundStyle(Theme.blue)
+                }
+            }
+        }
+    }
+
+    private var offlineCard: some View {
+        Card {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.title2)
+                    .foregroundStyle(Theme.amber)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Can't reach the PC")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Make sure the agent is running on the PC and Tailscale is connected on both devices.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                }
+            }
+        }
+    }
+
+    // MARK: - CPU
+
+    private func cpuCard(_ snap: ServerSnapshot) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("CPU", systemImage: "cpu")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.dimText)
+                    Spacer()
+                    Text(String(format: "%.0f%%", snap.cpu))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundStyle(color(for: snap.cpu))
+                }
+                Sparkline(values: app.history.map(\.cpu), color: color(for: snap.cpu))
+                    .frame(height: 46)
+                Text("\(snap.cores) cores")
+                    .font(.caption)
+                    .foregroundStyle(Theme.dimText)
+            }
+        }
+    }
+
+    // MARK: - Memory
+
+    private func memoryCard(_ snap: ServerSnapshot) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("Memory", systemImage: "memorychip")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.dimText)
+                    Spacer()
+                    Text(String(format: "%.0f%%", snap.memoryPercent))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundStyle(color(for: snap.memoryPercent))
+                }
+                Sparkline(values: app.history.map(\.memory), color: color(for: snap.memoryPercent))
+                    .frame(height: 46)
+                Text("\(Fmt.bytes(snap.memoryUsed)) of \(Fmt.bytes(snap.memoryTotal)) used")
+                    .font(.caption)
+                    .foregroundStyle(Theme.dimText)
+            }
+        }
+    }
+
+    // MARK: - Disks
+
+    private func disksCard(_ snap: ServerSnapshot) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+                Label("Storage", systemImage: "internaldrive")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.dimText)
+                ForEach(snap.disks) { disk in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(disk.mount)
+                                .font(.subheadline.monospaced())
+                            Spacer()
+                            Text("\(Fmt.bytes(disk.used)) / \(Fmt.bytes(disk.total))")
+                                .font(.caption)
+                                .foregroundStyle(Theme.dimText)
+                        }
+                        ProgressView(value: disk.fraction)
+                            .tint(color(for: disk.fraction * 100))
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Network
+
+    private func networkCard(_ snap: ServerSnapshot) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Network", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.dimText)
+                HStack(spacing: 24) {
+                    statBlock(title: "Download", value: Fmt.rate(snap.network.rxRate), color: Theme.cyan, icon: "arrow.down")
+                    statBlock(title: "Upload", value: Fmt.rate(snap.network.txRate), color: Theme.blue, icon: "arrow.up")
+                }
+            }
+        }
+    }
+
+    private func statBlock(title: String, value: String, color: Color, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.bold))
+                Text(title)
+                    .font(.caption)
+            }
+            .foregroundStyle(color)
+            Text(value)
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Info
+
+    private func infoCard(_ snap: ServerSnapshot) -> some View {
+        Card {
+            VStack(spacing: 12) {
+                infoRow("Uptime", Fmt.uptime(snap.uptime))
+                if let battery = snap.battery {
+                    Divider().overlay(Theme.cardStroke)
+                    infoRow("Battery", "\(battery.percent)%\(battery.plugged ? " · charging" : "")")
+                }
+            }
+        }
+    }
+
+    private func infoRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(Theme.dimText)
+            Spacer()
+            Text(value).monospacedDigit()
+        }
+        .font(.subheadline)
+    }
+
+    private func color(for percent: Double) -> Color {
+        switch percent {
+        case ..<60: return Theme.cyan
+        case ..<85: return Theme.amber
+        default: return Theme.red
+        }
+    }
+}
