@@ -1,39 +1,121 @@
 # PC Commander
 
-Control and monitor a Windows 11 PC from an iPhone.
+Monitor and control a Windows 11 PC from an iPhone.
 
-- `server/pc_commander_server.py` — the agent that runs on the PC (Python, standard library only).
-- `PC Commander/` — the SwiftUI iOS app.
+A Python agent runs on the PC and exposes live stats, active downloads, and a small
+set of whitelisted actions over HTTP. A native SwiftUI app on the iPhone talks to it
+over Tailscale (or home Wi-Fi). Both live in this repository:
 
-## 1. Start the agent on the PC
+| Path | What it is |
+|---|---|
+| `server/pc_commander_server.py` | The agent that runs on the PC. Python 3, standard library only (`psutil` optional). |
+| `server/setup.ps1` | One-shot Windows installer that downloads, installs Python if needed, and starts the agent. |
+| `server/start_agent.bat` | Restarts the agent afterwards. |
+| `PC Commander/` | The SwiftUI iOS app (iOS 26). |
+| `.github/workflows/build-ipa.yml` | GitHub Actions workflow that builds an unsigned `.ipa`. |
+| `server/config.json` | Created on the PC at first run; holds the port, pairing token and whitelists. Not in git. |
 
-On the PC, click Start, type `PowerShell`, press Enter, and paste this one line:
+---
+
+## 1. Set up the PC
+
+On the PC, click **Start**, type `PowerShell`, press **Enter**, and paste:
 
 ```powershell
 irm https://raw.githubusercontent.com/Frosty9999/pc-commander/main/server/setup.ps1 | iex
 ```
 
-That installs Python if it is missing, downloads the agent into
-`%USERPROFILE%\PCCommander`, optionally installs `psutil` for richer stats, and starts
-the agent.
+The script:
 
-After the first run, `%USERPROFILE%\PCCommander\start_agent.bat` restarts it — double-click
-it, or copy a shortcut into `shell:startup` so it runs at login.
+1. Finds Python (`python` or `py`), and installs Python 3.12 with `winget` if it is missing.
+2. Downloads `pc_commander_server.py` and `start_agent.bat` into `%USERPROFILE%\PCCommander`.
+3. Installs `psutil` if pip is available (enables network rate, battery, faster CPU sampling).
+4. Starts the agent.
 
-The agent creates `config.json` next to itself with a random pairing token and prints the
-address(es) and token. Press `Ctrl+C` to stop.
+The agent window prints its addresses and the **pairing token**. Keep the window open
+while using the app. Next time, double-click `%USERPROFILE%\PCCommander\start_agent.bat`,
+or copy a shortcut into `shell:startup` so it runs at login.
 
+On first run the agent writes `config.json` next to itself with a random token.
 
-## 2. Tailscale (for access from anywhere)
+## 2. Reach the PC from anywhere (Tailscale)
 
-Install Tailscale on the PC and on the iPhone and sign in to both with the same account.
-The PC's `100.x.x.x` address then works from anywhere. On home Wi-Fi the `192.168.x.x`
-address also works without Tailscale.
+Install Tailscale on the PC and on the iPhone and sign in to both with the same
+account. The PC gets a `100.x.x.x` address that works from anywhere, and traffic is
+encrypted device to device — no router ports, no domain. The app's address field accepts
+`100.64.0.5:8765`, `http://100.64.0.5:8765`, or a bare host (port 8765 is assumed).
 
-## 3. Connect the app
+On home Wi-Fi the PC's `192.168.x.x` address works too, without Tailscale. That path is
+plain HTTP on the local network, so use Tailscale if the network is shared.
 
-Open the app, enter the address (e.g. `100.64.0.5:8765`) and the token, then tap
-Connect.
+### If the phone can't run a VPN (e.g. the Spark Driver app)
+
+The Spark Driver app flags an active VPN tunnel on the phone. Tailscale is a tunnel, so
+the phone-side VPN is what triggers it — not the PC side. Options:
+
+- **Tailscale Funnel** on the PC only: `tailscale funnel 8765`, giving an
+  `https://<host>.<tailnet>.ts.net` URL with no phone VPN. Needs MagicDNS + HTTPS in the
+  tailnet admin. The app's URL parser needs the https-port fix noted below before it
+  accepts a port-less https URL.
+- **Cloudflare Tunnel**: `cloudflared tunnel` on the PC pointing at
+  `http://127.0.0.1:8765`, optionally behind Cloudflare Access. No phone VPN.
+- Or simply turn Tailscale off while dashing.
+
+Both tunnels put the action endpoints on the public internet behind the pairing token
+alone — keep the generated token long, and prefer Access if you use Cloudflare. And
+avoid trying to hide the VPN interface from the driver app: the terms prohibit VPN use
+while dashing, and an account can be deactivated regardless.
+
+## 3. Connect the iPhone app
+
+Open the app, enter the address (e.g. `100.64.0.5:8765`) and the token from the agent
+window, tap **Connect**. Settings → Edit changes the address or token later.
+
+## 4. Install the app on the iPhone (sideload)
+
+The app is installed as an unsigned `.ipa` and re-signed on your PC with a free Apple ID:
+
+1. Push to `main` (or run **Actions → Build IPA → Run workflow**) on
+   [the repository](https://github.com/Frosty9999/pc-commander/actions).
+2. Wait for the run to finish, open it and download the **`PCCommander-ipa`** artifact.
+3. Install with **AltStore** or **Sideloadly** on the PC, signed in with your Apple ID.
+
+Free-account signatures expire after 7 days; AltStore re-signs over Wi-Fi when the phone
+and PC are on the same network, and you get 3 apps / 10 App IDs at a time.
+
+The workflow (`build-ipa.yml`) archives the app unsigned for `generic/platform=iOS` with
+the latest stable Xcode, wraps the `.app` in a `Payload/` folder, zips it into
+`PCCommander.ipa`, and uploads it as a 30-day artifact.
+
+---
+
+## What the app does
+
+| Tab | Content |
+|---|---|
+| **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. |
+| **Downloads** | Active transfers: files still growing in watched folders (`.crdownload`, `.part`, `.tmp`, `.download`, or modified in the last 3 minutes, with speed from size deltas) and qBittorrent torrents (progress bar, size, speed, ETA). |
+| **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); launch buttons for whitelisted apps; buttons for whitelisted commands. |
+| **Settings** | Address (editable), masked token with copy button, connection status, instructions to run the agent, and the PC's allowed apps and commands. |
+
+First-run screen is a connect form explaining the agent and Tailscale.
+
+## Agent HTTP API
+
+All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
+(checked with a constant-time compare).
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/api/ping` | `{ ok, host }` — reachability check, no auth |
+| GET | `/api/status` | Current snapshot: `host`, `os`, `uptime`, `cpu`, `cores`, `memory_used`, `memory_total`, `memory_percent`, `disks[]`, `network{rx_rate,tx_rate}`, `battery{percent,plugged}`, `time` |
+| GET | `/api/downloads` | `{ items: [...], time }` — disk items have `name`, `size`, `rate`, `modified`, `source: "disk"`; torrents add `done`, `progress`, `eta`, `state`, `source: "qbittorrent"` |
+| GET | `/api/config` | `{ apps: [names], commands: [names], host }` |
+| POST | `/api/action` | Body `{ "action": "..." }` → `{ ok, message }` or `{ ok: false, error }` (HTTP 400) |
+
+Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `mute`,
+`lock`, `sleep`, `shutdown`, `restart`, `cancel_power`, `launch:<app name>`,
+`command:<command name>`. Anything else is rejected.
 
 ## Configuration (`server/config.json`)
 
@@ -41,12 +123,53 @@ Connect.
 |---|---|
 | `port` | HTTP port, default `8765` |
 | `token` | Pairing token, generated on first run |
-| `download_dirs` | Folders scanned for active downloads |
-| `qbittorrent` | Optional `{ "url", "username", "password" }` for the qBittorrent WebUI |
+| `download_dirs` | Folders scanned for active downloads (default: the user's Downloads folder) |
+| `qbittorrent` | Optional `{ "url", "username", "password" }` for the qBittorrent WebUI (API v2) |
 | `apps` | `{ "Display name": "C:\\path\\to\\app.exe" }` shown as launch buttons |
 | `commands` | `{ "Display name": "command line" }` shown as command buttons; nothing else can run |
 
-## Install on the iPhone (sideload)
+`config.json` is gitignored so the pairing token never reaches GitHub.
 
-Build the app in Xcode (or export an `.ipa`), then install with AltStore or Sideloadly
-and a free Apple ID. The signature expires after 7 days; AltStore re-signs over Wi-Fi.
+---
+
+## Security notes
+
+- The pairing token is the only gate on the agent. It is compared in constant time and
+  the agent refuses every endpoint without it (except `/api/ping`).
+- Traffic is plain HTTP. Over Tailscale it is encrypted in the tunnel; on an open LAN it
+  is not. Prefer Tailscale away from trusted home Wi-Fi.
+- The PC's action surface is a strict whitelist: only the apps and commands in
+  `config.json` can be launched, and only the listed system actions exist.
+- The app stores the address and token in UserDefaults for simplicity; both can be
+  cleared with **Forget this PC** in Settings.
+
+## Work done so far
+
+1. Chosen architecture: a Python agent on the PC + a native SwiftUI client, reached over
+   Tailscale, with the app sideloaded as an unsigned `.ipa`.
+2. Built the agent (stats via Windows APIs with `psutil` as an optional upgrade;
+   downloads monitor with growth rate and qBittorrent; allowlisted actions; token auth).
+3. Built the iOS app: connect flow, four tabs, dark theme, live polling with history
+   sparklines, and an app icon.
+4. Verified the app builds for the simulator.
+5. Added the one-line Windows setup script (`setup.ps1`), the launcher batch file, and
+   published the repo to GitHub (`Frosty9999/pc-commander`).
+6. Added the GitHub Actions workflow that builds an unsigned `PCCommander.ipa` artifact.
+
+## Next up (roadmap)
+
+- Wake the PC from the phone (Wake-on-LAN magic packet; MAC in config).
+- A home screen widget with live CPU/memory/status.
+- List and end processes (top by memory and CPU, confirm before ending).
+- Multiple PCs (saved connections with a picker).
+- Live Activity for downloads (Dynamic Island / Lock Screen).
+- Capture a screenshot of the PC's display from Controls.
+
+## Known gaps
+
+- `PCClient.makeBaseURL` forces port 8765 when none is given, so a port-less
+  `https://…` tunnel URL (Funnel / Cloudflare) would need a small fix first
+  (default to 443 for https).
+- Funnel/Cloudflare tunnel setups are documented but not implemented.
+- The agent was not run on Windows from this environment; first run on the PC is the
+  real test.
