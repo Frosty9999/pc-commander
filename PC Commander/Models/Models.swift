@@ -79,6 +79,20 @@ struct DownloadItem: Codable, Equatable, Identifiable {
     var isTorrent: Bool { source == "qbittorrent" }
 }
 
+struct ProcessesResponse: Codable, Equatable {
+    var processes: [ProcessItem]
+    var time: Double
+}
+
+struct ProcessItem: Codable, Equatable, Identifiable {
+    var pid: Int
+    var name: String
+    var memory: Double
+    var cpu: Double
+
+    var id: Int { pid }
+}
+
 struct ServerInfo: Codable, Equatable {
     var apps: [String]
     var commands: [String]

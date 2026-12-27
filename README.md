@@ -98,6 +98,7 @@ the latest stable Xcode, wraps the `.app` in a `Payload/` folder, zips it into
 |---|---|
 | **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. When the PC is offline it shows a **Wake PC** button (Wake-on-LAN magic packet) and a setup guide for enabling WoL in Windows. |
 | **Downloads** | Active transfers: files still growing in watched folders (`.crdownload`, `.part`, `.tmp`, `.download`, or modified in the last 3 minutes, with speed from size deltas) and qBittorrent torrents (progress bar, size, speed, ETA). |
+| **Processes** | Top processes by memory and CPU (up to 15 of each, merged), sorted by memory or CPU, refreshed every 2.5 s. Each row has an **End** button that asks for confirmation before terminating that PID. |
 | **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); launch buttons for whitelisted apps; buttons for whitelisted commands. |
 | **Settings** | Address (editable), masked token with copy button, connection status, instructions to run the agent, and the PC's allowed apps and commands. |
 
@@ -113,8 +114,10 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | GET | `/api/ping` | `{ ok, host }` — reachability check, no auth |
 | GET | `/api/status` | Current snapshot: `host`, `os`, `uptime`, `cpu`, `cores`, `memory_used`, `memory_total`, `memory_percent`, `disks[]`, `network{rx_rate,tx_rate}`, `battery{percent,plugged}`, `time` |
 | GET | `/api/downloads` | `{ items: [...], time }` — disk items have `name`, `size`, `rate`, `modified`, `source: "disk"`; torrents add `done`, `progress`, `eta`, `state`, `source: "qbittorrent"` |
-| GET | `/api/config` | `{ apps: [names], commands: [names], host }` |
+| GET | `/api/config` | `{ apps: [names], commands: [names], host, mac_address }` |
+| GET | `/api/processes` | `{ processes: [{ pid, name, memory, cpu }], time }` — top 15 by memory merged with top 15 by CPU |
 | POST | `/api/action` | Body `{ "action": "..." }` → `{ ok, message }` or `{ ok: false, error }` (HTTP 400) |
+| POST | `/api/processes/kill` | Body `{ "pid": 1234, "name": "chrome.exe" }` → ends that one process. The name must still match the PID, and the agent refuses to end itself |
 
 Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `mute`,
 `lock`, `sleep`, `shutdown`, `restart`, `cancel_power`, `launch:<app name>`,
@@ -161,11 +164,12 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 6. Added the GitHub Actions workflow that builds an unsigned `PCCommander.ipa` artifact.
 7. Added Wake-on-LAN: the agent config holds `mac_address`, the app caches it and sends a
    magic packet over UDP broadcast from the Home tab when the PC is offline.
+8. Added the Processes tab: the agent lists top processes by memory and CPU, and the app
+   can end one single process after a confirmation.
 
 ## Next up (roadmap)
 
 - A home screen widget with live CPU/memory/status.
-- List and end processes (top by memory and CPU, confirm before ending).
 - Multiple PCs (saved connections with a picker).
 - Live Activity for downloads (Dynamic Island / Lock Screen).
 - Capture a screenshot of the PC's display from Controls.

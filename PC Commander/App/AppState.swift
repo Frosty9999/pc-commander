@@ -29,6 +29,7 @@ final class AppState {
 
     private(set) var snapshot: ServerSnapshot?
     private(set) var downloads: [DownloadItem] = []
+    private(set) var processes: [ProcessItem] = []
     private(set) var serverInfo: ServerInfo?
     private(set) var history: [CPUPoint] = []
 
@@ -37,6 +38,7 @@ final class AppState {
     var lastError: String?
     var lastActionMessage: String?
     var wakeMessage: String?
+    var processMessage: String?
 
     private var pollTask: Task<Void, Never>?
     private var client: PCClient? {
@@ -100,6 +102,8 @@ final class AppState {
         stop()
         snapshot = nil
         downloads = []
+        processes = []
+        processMessage = nil
         serverInfo = nil
         history = []
         isReachable = false
@@ -166,6 +170,31 @@ final class AppState {
             downloads = try await client.downloads().items
         } catch {
             lastError = error.localizedDescription
+        }
+    }
+
+    // MARK: - Processes
+
+    func refreshProcesses() async {
+        guard let client else { return }
+        do {
+            processes = try await client.processes().processes
+        } catch {
+            processMessage = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func killProcess(_ item: ProcessItem) async -> Bool {
+        guard let client else { return false }
+        do {
+            let message = try await client.killProcess(pid: item.pid, name: item.name)
+            processes.removeAll { $0.pid == item.pid }
+            processMessage = message
+            return true
+        } catch {
+            processMessage = error.localizedDescription
+            return false
         }
     }
 

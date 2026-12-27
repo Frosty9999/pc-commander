@@ -28,6 +28,8 @@ struct MainTabView: View {
                 .tabItem { Label("Home", systemImage: "gauge.with.dots.needle.half") }
             DownloadsView()
                 .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
+            ProcessesView()
+                .tabItem { Label("Processes", systemImage: "list.bullet.rectangle") }
             ControlsView()
                 .tabItem { Label("Controls", systemImage: "slider.horizontal.3") }
             SettingsView()

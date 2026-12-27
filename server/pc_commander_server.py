@@ -501,6 +501,132 @@ def _launch(path, shell=False):
 
 
 # --------------------------------------------------------------------------
+# Processes
+# --------------------------------------------------------------------------
+
+def _tasklist_processes():
+    """Fallback used on Windows when psutil is not installed (memory only)."""
+    import csv
+    out = []
+    try:
+        raw = subprocess.run(
+            ["tasklist", "/fo", "csv", "/nh"],
+            capture_output=True, text=True, timeout=8,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+    except Exception:
+        return out
+    for row in csv.reader(raw.splitlines()):
+        if len(row) < 5:
+            continue
+        try:
+            pid = int(row[1])
+            mem_kb = int(row[4].split()[0].replace(",", "").replace(".", ""))
+        except Exception:
+            continue
+        out.append({"pid": pid, "name": row[0], "memory": mem_kb * 1024, "cpu": 0.0})
+    return out
+
+
+def _posix_processes():
+    out = []
+    try:
+        raw = subprocess.run(
+            ["ps", "-eo", "pid,pcpu,rss,comm"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+    except Exception:
+        return out
+    for line in raw.splitlines()[1:]:
+        parts = line.split(None, 3)
+        if len(parts) < 4:
+            continue
+        try:
+            out.append({
+                "pid": int(parts[0]),
+                "name": parts[3].strip(),
+                "memory": float(parts[2]) * 1024,
+                "cpu": float(parts[1]),
+            })
+        except Exception:
+            continue
+    return out
+
+
+def top_processes(limit=15):
+    """Top processes by memory and by CPU, merged into one list."""
+    items = []
+    if psutil is not None:
+        for proc in psutil.process_iter(["pid", "name", "cpu_percent", "memory_info"]):
+            try:
+                info = proc.info
+                mem = info.get("memory_info")
+                items.append({
+                    "pid": info["pid"],
+                    "name": info.get("name") or "?",
+                    "memory": mem.rss if mem is not None else 0,
+                    "cpu": round(info.get("cpu_percent") or 0.0, 1),
+                })
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+    elif IS_WINDOWS:
+        items = _tasklist_processes()
+    else:
+        items = _posix_processes()
+
+    by_memory = sorted(items, key=lambda p: p["memory"], reverse=True)[:limit]
+    by_cpu = sorted(items, key=lambda p: p["cpu"], reverse=True)[:limit]
+
+    merged = {}
+    for proc in by_memory + by_cpu:
+        merged[proc["pid"]] = proc
+    return sorted(merged.values(), key=lambda p: p["memory"], reverse=True)
+
+
+def end_process(pid, expected_name=None):
+    """Ends one process by PID. If a name was given it must still match."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        raise RuntimeError("invalid pid")
+    if pid <= 0 or pid == os.getpid():
+        raise RuntimeError("that process cannot be ended")
+
+    if psutil is not None:
+        try:
+            proc = psutil.Process(pid)
+            name = proc.name()
+            if expected_name and name != expected_name:
+                raise RuntimeError("the process changed since it was listed - refresh and try again")
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except psutil.TimeoutExpired:
+                proc.kill()
+            return f"ended {name} ({pid})"
+        except psutil.NoSuchProcess:
+            raise RuntimeError("that process is no longer running")
+        except psutil.AccessDenied:
+            raise RuntimeError("not allowed to end that process (try running the agent as administrator)")
+
+    if IS_WINDOWS:
+        result = subprocess.run(
+            ["taskkill", "/PID", str(pid), "/F"],
+            capture_output=True, text=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if result.returncode != 0:
+            raise RuntimeError("could not end that process (try running the agent as administrator)")
+        return f"ended process {pid}"
+
+    try:
+        os.kill(pid, 15)
+    except Exception as e:
+        raise RuntimeError(str(e))
+    return f"ended process {pid}"
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
@@ -542,6 +668,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, STATS.snapshot())
         elif self.path == "/api/downloads":
             self._send(200, DOWNLOADS.snapshot())
+        elif self.path == "/api/processes":
+            self._send(200, {"processes": top_processes(), "time": time.time()})
         elif self.path == "/api/config":
             # Only what the phone needs to render the UI.
             self._send(200, {
@@ -557,16 +685,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._send(401, {"error": "unauthorized"})
             return
-        if self.path != "/api/action":
-            self._send(404, {"error": "not found"})
-            return
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b"{}"
         try:
             data = json.loads(raw.decode("utf-8") or "{}")
-            name = data.get("action", "")
-            message = run_action(CFG, name)
-            self._send(200, {"ok": True, "message": message})
+            if self.path == "/api/action":
+                message = run_action(CFG, data.get("action", ""))
+                self._send(200, {"ok": True, "message": message})
+            elif self.path == "/api/processes/kill":
+                message = end_process(data.get("pid"), data.get("name"))
+                self._send(200, {"ok": True, "message": message})
+            else:
+                self._send(404, {"error": "not found"})
         except Exception as e:
             self._send(400, {"ok": False, "error": str(e)})
 

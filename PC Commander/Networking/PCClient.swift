@@ -86,6 +86,19 @@ struct PCClient {
         return try decode(ServerInfo.self, from: data)
     }
 
+    func processes() async throws -> ProcessesResponse {
+        let data = try await request("/api/processes")
+        return try decode(ProcessesResponse.self, from: data)
+    }
+
+    func killProcess(pid: Int, name: String) async throws -> String {
+        let body = try JSONSerialization.data(withJSONObject: ["pid": pid, "name": name])
+        let data = try await request("/api/processes/kill", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not end the process.") }
+        return decoded.message ?? "Ended"
+    }
+
     func action(_ name: String) async throws -> String {
         let body = try JSONSerialization.data(withJSONObject: ["action": name])
         let data = try await request("/api/action", method: "POST", body: body)
