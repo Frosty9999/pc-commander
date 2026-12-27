@@ -109,10 +109,10 @@ struct ConnectView: View {
     private var tailscaleNote: some View {
         Card {
             VStack(alignment: .leading, spacing: 8) {
-                Label("Works over Tailscale", systemImage: "network")
+                Label("Works from anywhere", systemImage: "network")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.cyan)
-                Text("Install Tailscale on the PC and this iPhone, sign in to both with the same account, then use the PC's 100.x.x.x address above. On home Wi-Fi, the PC's 192.168.x.x address works too.")
+                Text("With Tailscale Funnel on the PC, enter its ts.net address above, starting with https. This iPhone then doesn't need Tailscale. With Tailscale on both devices, use the PC's 100.x.x.x address. On home Wi-Fi, the PC's 192.168.x.x address works too.")
                     .font(.footnote)
                     .foregroundStyle(Theme.dimText)
             }

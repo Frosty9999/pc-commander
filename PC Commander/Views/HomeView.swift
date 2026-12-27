@@ -79,7 +79,7 @@ struct HomeView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Can't reach the PC")
                             .font(.subheadline.weight(.semibold))
-                        Text("Make sure the agent is running on the PC and Tailscale is connected on both devices.")
+                        Text("Make sure the PC is awake and the agent is running. If you use a 100.x.x.x address, Tailscale must be connected on both devices.")
                             .font(.caption)
                             .foregroundStyle(Theme.dimText)
                     }

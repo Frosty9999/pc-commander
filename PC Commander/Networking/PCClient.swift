@@ -12,7 +12,9 @@ struct PCClient {
 
     // MARK: - Address handling
 
-    /// Accepts "100.64.0.5:8765", "http://100.64.0.5:8765", or a bare host.
+    /// Accepts "100.64.0.5:8765", "http://100.64.0.5:8765", a bare host, or a
+    /// tunnel URL such as "https://pc.example.ts.net".
+    /// Without a port, http uses the agent's 8765 and https keeps its standard 443.
     static func makeBaseURL(from input: String) -> URL? {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -22,7 +24,7 @@ struct PCClient {
         guard var components = URLComponents(string: text) else { return nil }
         if components.scheme != "http" && components.scheme != "https" { return nil }
         guard let host = components.host, !host.isEmpty else { return nil }
-        if components.port == nil {
+        if components.port == nil && components.scheme == "http" {
             components.port = 8765
         }
         return components.url
