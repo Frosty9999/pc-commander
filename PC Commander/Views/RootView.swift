@@ -7,6 +7,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppState.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -18,6 +19,13 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear { app.start() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background: app.enteredBackground()
+            case .active: app.enteredForeground()
+            default: break
+            }
+        }
     }
 }
 

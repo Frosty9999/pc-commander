@@ -5,6 +5,7 @@
 
 import Foundation
 import Observation
+import UIKit
 
 /// Holds the connection, polls the PC, and keeps a short history for the charts.
 @MainActor
@@ -108,6 +109,31 @@ final class AppState {
         history = []
         isReachable = false
         lastError = nil
+        DownloadLiveActivity.endAll()
+        endBackgroundWork()
+    }
+
+    // MARK: - Background execution
+
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+
+    /// Keep polling for the extra time iOS grants after the app is backgrounded,
+    /// so the Live Activity keeps updating while connected.
+    func enteredBackground() {
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask { [weak self] in
+            self?.endBackgroundWork()
+        }
+    }
+
+    func enteredForeground() {
+        endBackgroundWork()
+    }
+
+    func endBackgroundWork() {
+        guard backgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTaskID = .invalid
     }
 
     // MARK: - Fetching
@@ -127,6 +153,7 @@ final class AppState {
             if history.count > 60 { history.removeFirst(history.count - 60) }
             if let downloads = try? await client.downloads() {
                 self.downloads = downloads.items
+                DownloadLiveActivity.sync(downloads: downloads.items, host: snapshot.host)
             }
             if serverInfo == nil { refreshConfig() }
         } catch {
@@ -167,7 +194,9 @@ final class AppState {
     func refreshDownloads() async {
         guard let client else { return }
         do {
-            downloads = try await client.downloads().items
+            let items = try await client.downloads().items
+            downloads = items
+            DownloadLiveActivity.sync(downloads: items, host: snapshot?.host ?? serverInfo?.host ?? "")
         } catch {
             lastError = error.localizedDescription
         }

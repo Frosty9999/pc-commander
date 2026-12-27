@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		44828BFDA06141566B68C5A1 /* PCLiveActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 64C9D80FF6E6CC0CEA18D07F /* PCLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5FDE704BAA0829FD402A6F63 /* PCLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B709B5E335E18022BF45E4B /* PCLiveActivity.swift */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		0A0000000000000000000021 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -21,16 +26,42 @@
 			remoteGlobalIDString = 0A0000000000000000000006;
 			remoteInfo = "PC Commander";
 		};
+		B89BDF09F25936209DC73CC1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0A0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B5C14AACECCC6F9BCA6C139A;
+			remoteInfo = PCLiveActivity;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		FCC987699D799E5DB1BF11DE /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				44828BFDA06141566B68C5A1 /* PCLiveActivity.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0A0000000000000000000003 /* PC Commander.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "PC Commander.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		0A0000000000000000000023 /* PC CommanderTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "PC CommanderTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		0A0000000000000000000033 /* PC CommanderUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "PC CommanderUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1B709B5E335E18022BF45E4B /* PCLiveActivity.swift */ = {isa = PBXFileReference; explicitFileType = sourcecode.swift; lastKnownFileType = sourcecode.swift; name = PCLiveActivity.swift; path = PCLiveActivity.swift; sourceTree = "<group>"; };
+		204D8D8E82C407D7F98C13ED /* PCLiveActivity.entitlements */ = {isa = PBXFileReference; explicitFileType = text.plist.entitlements; lastKnownFileType = text.plist.entitlements; name = PCLiveActivity.entitlements; path = PCLiveActivity.entitlements; sourceTree = "<group>"; };
+		64C9D80FF6E6CC0CEA18D07F /* PCLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; name = PCLiveActivity.appex; path = PCLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A37BA18FB124C90772B0FEE6 /* PC Commander.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "PC Commander.entitlements"; path = "PC Commander/PC Commander.entitlements"; sourceTree = "<group>"; };
+		C1A9A59C86B494F238EE7C05 /* Info.plist */ = {isa = PBXFileReference; explicitFileType = text.plist; lastKnownFileType = text.plist.xml; name = Info.plist; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		0A0000000000000000000011 /* Exceptions for "PC Commander" folder in "PC Commander" target */ = {
+		0A0000000000000000000011 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
@@ -43,7 +74,7 @@
 		0A0000000000000000000005 /* PC Commander */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				0A0000000000000000000011 /* Exceptions for "PC Commander" folder in "PC Commander" target */,
+				0A0000000000000000000011 /* PBXFileSystemSynchronizedBuildFileExceptionSet */,
 			);
 			path = "PC Commander";
 			sourceTree = "<group>";
@@ -82,6 +113,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		60FAC4DA74F6362D10E139ED /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -92,6 +130,8 @@
 				0A0000000000000000000025 /* PC CommanderTests */,
 				0A0000000000000000000035 /* PC CommanderUITests */,
 				0A0000000000000000000004 /* Products */,
+				7109368968C8F8EF4B0A44BE /* PCLiveActivity */,
+				A37BA18FB124C90772B0FEE6 /* PC Commander.entitlements */,
 			);
 			sourceTree = "<group>";
 		};
@@ -101,8 +141,20 @@
 				0A0000000000000000000003 /* PC Commander.app */,
 				0A0000000000000000000023 /* PC CommanderTests.xctest */,
 				0A0000000000000000000033 /* PC CommanderUITests.xctest */,
+				64C9D80FF6E6CC0CEA18D07F /* PCLiveActivity.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		7109368968C8F8EF4B0A44BE /* PCLiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				1B709B5E335E18022BF45E4B /* PCLiveActivity.swift */,
+				C1A9A59C86B494F238EE7C05 /* Info.plist */,
+				204D8D8E82C407D7F98C13ED /* PCLiveActivity.entitlements */,
+			);
+			name = PCLiveActivity;
+			path = PCLiveActivity;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -115,10 +167,12 @@
 				0A0000000000000000000007 /* Sources */,
 				0A0000000000000000000008 /* Frameworks */,
 				0A0000000000000000000009 /* Resources */,
+				FCC987699D799E5DB1BF11DE /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				EF184EBEBE489093D0B57738 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				0A0000000000000000000005 /* PC Commander */,
@@ -176,6 +230,25 @@
 			productReference = 0A0000000000000000000033 /* PC CommanderUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		B5C14AACECCC6F9BCA6C139A /* PCLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4316BCBDB01997A6F82B0CCF /* Build configuration list for PBXNativeTarget "PCLiveActivity" */;
+			buildPhases = (
+				CA0FC27922A1618069390D1C /* Sources */,
+				60FAC4DA74F6362D10E139ED /* Frameworks */,
+				29EC2CD5980047F8B5482CC0 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PCLiveActivity;
+			packageProductDependencies = (
+			);
+			productName = PCLiveActivity;
+			productReference = 64C9D80FF6E6CC0CEA18D07F /* PCLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -216,6 +289,7 @@
 				0A0000000000000000000006 /* PC Commander */,
 				0A0000000000000000000026 /* PC CommanderTests */,
 				0A0000000000000000000036 /* PC CommanderUITests */,
+				B5C14AACECCC6F9BCA6C139A /* PCLiveActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -236,6 +310,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		0A0000000000000000000039 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		29EC2CD5980047F8B5482CC0 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -266,6 +347,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CA0FC27922A1618069390D1C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5FDE704BAA0829FD402A6F63 /* PCLiveActivity.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -278,6 +367,12 @@
 			isa = PBXTargetDependency;
 			target = 0A0000000000000000000006 /* PC Commander */;
 			targetProxy = 0A0000000000000000000031 /* PBXContainerItemProxy */;
+		};
+		EF184EBEBE489093D0B57738 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = PCLiveActivity;
+			target = B5C14AACECCC6F9BCA6C139A /* PCLiveActivity */;
+			targetProxy = B89BDF09F25936209DC73CC1 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -406,6 +501,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "PC Commander/PC Commander.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
@@ -439,6 +535,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "PC Commander/PC Commander.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
@@ -537,6 +634,66 @@
 			};
 			name = Release;
 		};
+		0A983F192F134499BD95AC93 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PCLiveActivity/PCLiveActivity.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_LANGUAGE = en;
+				EXECUTABLE_NAME = "$(PRODUCT_NAME)";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PCLiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.organizationName.PC-Commander.pcliveactivity";
+				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
+				PRODUCT_MODULE_NAME = PCLiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		7CA382D43C1C90165ADEBAF7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PCLiveActivity/PCLiveActivity.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_LANGUAGE = en;
+				EXECUTABLE_NAME = "$(PRODUCT_NAME)";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PCLiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.organizationName.PC-Commander.pcliveactivity";
+				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
+				PRODUCT_MODULE_NAME = PCLiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -572,6 +729,15 @@
 			buildConfigurations = (
 				0A000000000000000000003F /* Debug */,
 				0A0000000000000000000040 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4316BCBDB01997A6F82B0CCF /* Build configuration list for PBXNativeTarget "PCLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7CA382D43C1C90165ADEBAF7 /* Debug */,
+				0A983F192F134499BD95AC93 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

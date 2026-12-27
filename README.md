@@ -104,6 +104,13 @@ the latest stable Xcode, wraps the `.app` in a `Payload/` folder, zips it into
 
 First-run screen is a connect form explaining the agent and Tailscale.
 
+While a download is active, the app shows a **Live Activity** on the Lock Screen and
+Dynamic Island: the current file's name, its speed, and progress when known. It is
+started and updated by the app's polling whenever the fastest download changes, and ends
+when nothing is downloading or the app disconnects. The app keeps polling for the extra
+background time iOS grants after it is sent to the background so the activity stays
+current while connected.
+
 ## Agent HTTP API
 
 All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
@@ -166,12 +173,13 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
    magic packet over UDP broadcast from the Home tab when the PC is offline.
 8. Added the Processes tab: the agent lists top processes by memory and CPU, and the app
    can end one single process after a confirmation.
+9. Added a live download Live Activity: a widget extension renders the current download
+   in the Dynamic Island and on the Lock Screen, fed by the app's polling.
 
 ## Next up (roadmap)
 
 - A home screen widget with live CPU/memory/status.
 - Multiple PCs (saved connections with a picker).
-- Live Activity for downloads (Dynamic Island / Lock Screen).
 - Capture a screenshot of the PC's display from Controls.
 
 ## Known gaps
