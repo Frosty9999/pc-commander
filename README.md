@@ -44,6 +44,7 @@ Install Tailscale on the PC and on the iPhone and sign in to both with the same
 account. The PC gets a `100.x.x.x` address that works from anywhere, and traffic is
 encrypted device to device — no router ports, no domain. The app's address field accepts
 `100.64.0.5:8765`, `http://100.64.0.5:8765`, or a bare host (port 8765 is assumed).
+An `https://` address without a port uses 443.
 
 On home Wi-Fi the PC's `192.168.x.x` address works too, without Tailscale. That path is
 plain HTTP on the local network, so use Tailscale if the network is shared.
@@ -53,10 +54,12 @@ plain HTTP on the local network, so use Tailscale if the network is shared.
 The Spark Driver app flags an active VPN tunnel on the phone. Tailscale is a tunnel, so
 the phone-side VPN is what triggers it — not the PC side. Options:
 
-- **Tailscale Funnel** on the PC only: `tailscale funnel 8765`, giving an
-  `https://<host>.<tailnet>.ts.net` URL with no phone VPN. Needs MagicDNS + HTTPS in the
-  tailnet admin. The app's URL parser needs the https-port fix noted below before it
-  accepts a port-less https URL.
+- **Tailscale Funnel** on the PC only: `tailscale funnel --bg 8765`, giving an
+  `https://<host>.<tailnet>.ts.net` URL with no phone VPN. The first run prints a link to
+  enable Funnel for the tailnet. Enter the URL in the app as is. App builds from before
+  the https-port fix need `:443` on the end. `--bg` keeps Funnel on across reboots;
+  `tailscale funnel --https=443 off` turns it off. The host name becomes public in
+  certificate logs.
 - **Cloudflare Tunnel**: `cloudflared tunnel` on the PC pointing at
   `http://127.0.0.1:8765`, optionally behind Cloudflare Access. No phone VPN.
 - Or simply turn Tailscale off while dashing.
@@ -167,9 +170,4 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 
 ## Known gaps
 
-- `PCClient.makeBaseURL` forces port 8765 when none is given, so a port-less
-  `https://…` tunnel URL (Funnel / Cloudflare) would need a small fix first
-  (default to 443 for https).
-- Funnel/Cloudflare tunnel setups are documented but not implemented.
-- The agent was not run on Windows from this environment; first run on the PC is the
-  real test.
+- Funnel/Cloudflare tunnels are set up by hand; `setup.ps1` does not configure them.

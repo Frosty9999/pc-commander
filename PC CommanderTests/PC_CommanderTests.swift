@@ -8,8 +8,22 @@ import Testing
 
 struct PC_CommanderTests {
 
-    @Test func example() async throws {
-        // Write your test here and use APIs like `#expect(...)` to check expected conditions.
+    @Test(arguments: [
+        ("100.64.0.5", "http://100.64.0.5:8765"),
+        ("100.64.0.5:9000", "http://100.64.0.5:9000"),
+        ("http://100.64.0.5", "http://100.64.0.5:8765"),
+        ("https://pc.example.ts.net", "https://pc.example.ts.net"),
+        ("https://pc.example.ts.net/", "https://pc.example.ts.net/"),
+        ("https://pc.example.ts.net:443", "https://pc.example.ts.net:443"),
+        ("https://pc.example.ts.net:8443", "https://pc.example.ts.net:8443"),
+    ])
+    func baseURL(input: String, expected: String) {
+        #expect(PCClient.makeBaseURL(from: input)?.absoluteString == expected)
+    }
+
+    @Test(arguments: ["", "   ", "ftp://pc.example.ts.net"])
+    func rejectsBadAddress(input: String) {
+        #expect(PCClient.makeBaseURL(from: input) == nil)
     }
 
 }

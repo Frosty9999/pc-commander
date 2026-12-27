@@ -99,7 +99,7 @@ struct SettingsView: View {
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.35)))
-                Text("That downloads the agent, installs Python if it is missing, and starts it. The window prints the address and token. The PC must be reachable over Tailscale — the 100.x.x.x address works anywhere.")
+                Text("That downloads the agent, installs Python if it is missing, and starts it. The window prints the address and token. Away from home, use the PC's Tailscale Funnel https address, or its 100.x.x.x address with Tailscale on both devices.")
                     .font(.footnote)
                     .foregroundStyle(Theme.dimText)
             }
