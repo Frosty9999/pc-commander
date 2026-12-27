@@ -13,12 +13,18 @@ final class AppState {
     private let defaults = UserDefaults.standard
     private let addressKey = "pc.command.er.address"
     private let tokenKey = "pc.commander.token"
+    private let macKey = "pc.commander.mac"
 
     var address: String {
         didSet { defaults.set(address, forKey: addressKey) }
     }
     var token: String {
         didSet { defaults.set(token, forKey: tokenKey) }
+    }
+    /// The PC's MAC address, learned from the agent config and kept so the phone
+    /// can send a Wake-on-LAN packet while the PC is offline.
+    var wakeMac: String {
+        didSet { defaults.set(wakeMac, forKey: macKey) }
     }
 
     private(set) var snapshot: ServerSnapshot?
@@ -30,6 +36,7 @@ final class AppState {
     var isPolling = false
     var lastError: String?
     var lastActionMessage: String?
+    var wakeMessage: String?
 
     private var pollTask: Task<Void, Never>?
     private var client: PCClient? {
@@ -45,10 +52,12 @@ final class AppState {
     }
 
     var isConfigured: Bool { !address.isEmpty && !token.isEmpty }
+    var canWake: Bool { !wakeMac.isEmpty && !address.isEmpty }
 
     init() {
         address = defaults.string(forKey: "pc.command.er.address") ?? ""
         token = defaults.string(forKey: "pc.commander.token") ?? ""
+        wakeMac = defaults.string(forKey: "pc.commander.mac") ?? ""
     }
 
     // MARK: - Lifecycle
@@ -109,11 +118,13 @@ final class AppState {
             self.snapshot = snapshot
             isReachable = true
             lastError = nil
+            wakeMessage = nil
             history.append(CPUPoint(cpu: snapshot.cpu, memory: snapshot.memoryPercent))
             if history.count > 60 { history.removeFirst(history.count - 60) }
             if let downloads = try? await client.downloads() {
                 self.downloads = downloads.items
             }
+            if serverInfo == nil { refreshConfig() }
         } catch {
             isReachable = false
             lastError = error.localizedDescription
@@ -125,8 +136,28 @@ final class AppState {
         Task {
             if let info = try? await client.config() {
                 serverInfo = info
+                if let mac = info.macAddress, !mac.isEmpty {
+                    wakeMac = mac
+                }
             }
         }
+    }
+
+    // MARK: - Wake-on-LAN
+
+    @discardableResult
+    func wakePC() -> Bool {
+        guard canWake else {
+            wakeMessage = "Add the PC's MAC address as mac_address in the agent's config.json, then connect once so the app picks it up."
+            return false
+        }
+        let targets = WakeOnLAN.broadcastTargets(for: address)
+        if WakeOnLAN.send(mac: wakeMac, targets: targets) {
+            wakeMessage = "Wake packet sent. The PC usually starts within a minute."
+            return true
+        }
+        wakeMessage = "Couldn't send the wake packet. Wake-on-LAN works when the phone is on the same Wi-Fi network as the PC."
+        return false
     }
 
     func refreshDownloads() async {

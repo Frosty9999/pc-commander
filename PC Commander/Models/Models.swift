@@ -83,6 +83,12 @@ struct ServerInfo: Codable, Equatable {
     var apps: [String]
     var commands: [String]
     var host: String
+    var macAddress: String?
+
+    enum CodingKeys: String, CodingKey {
+        case apps, commands, host
+        case macAddress = "mac_address"
+    }
 }
 
 struct ActionResponse: Codable {

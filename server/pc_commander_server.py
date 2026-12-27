@@ -48,6 +48,9 @@ DEFAULT_CONFIG = {
         "username": "",
         "password": "",
     },
+    # MAC address of this PC's network adapter, used by the phone to send a
+    # Wake-on-LAN packet when the PC is asleep or off, e.g. "AA:BB:CC:DD:EE:FF".
+    "mac_address": "",
     # Apps the phone may launch: display name -> executable path.
     "apps": {},
     # Commands the phone may run: display name -> command line.
@@ -545,6 +548,7 @@ class Handler(BaseHTTPRequestHandler):
                 "apps": sorted((CFG.get("apps") or {}).keys()),
                 "commands": sorted((CFG.get("commands") or {}).keys()),
                 "host": socket.gethostname(),
+                "mac_address": CFG.get("mac_address") or "",
             })
         else:
             self._send(404, {"error": "not found"})

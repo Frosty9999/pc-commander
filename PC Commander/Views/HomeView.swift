@@ -7,6 +7,7 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(AppState.self) private var app
+    @State private var showWakeHelp = false
 
     var body: some View {
         NavigationStack {
@@ -16,14 +17,14 @@ struct HomeView: View {
                     VStack(spacing: 14) {
                         statusBanner
 
+                        if !app.isReachable { offlineCard }
+
                         if let snap = app.snapshot {
                             cpuCard(snap)
                             memoryCard(snap)
                             if !snap.disks.isEmpty { disksCard(snap) }
                             networkCard(snap)
                             infoCard(snap)
-                        } else if !app.isReachable {
-                            offlineCard
                         }
                     }
                     .padding(16)
@@ -32,6 +33,9 @@ struct HomeView: View {
             }
             .navigationTitle("Home")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showWakeHelp) {
+                WakeHelpView()
+            }
         }
     }
 
@@ -67,14 +71,47 @@ struct HomeView: View {
 
     private var offlineCard: some View {
         Card {
-            HStack(spacing: 12) {
-                Image(systemName: "wifi.exclamationmark")
-                    .font(.title2)
-                    .foregroundStyle(Theme.amber)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Can't reach the PC")
-                        .font(.subheadline.weight(.semibold))
-                    Text("Make sure the agent is running on the PC and Tailscale is connected on both devices.")
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.title2)
+                        .foregroundStyle(Theme.amber)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Can't reach the PC")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Make sure the agent is running on the PC and Tailscale is connected on both devices.")
+                            .font(.caption)
+                            .foregroundStyle(Theme.dimText)
+                    }
+                }
+
+                HStack(spacing: 14) {
+                    Button {
+                        app.wakePC()
+                    } label: {
+                        Label("Wake PC", systemImage: "power")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.cyan)
+                    .foregroundStyle(Theme.background)
+                    .disabled(!app.canWake)
+
+                    Button("How to enable Wake-on-LAN") {
+                        showWakeHelp = true
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.cyan)
+                }
+
+                if let message = app.wakeMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(app.canWake && message.hasPrefix("Wake packet") ? Theme.green : Theme.dimText)
+                } else if !app.canWake {
+                    Text("Add the PC's MAC address as mac_address in the agent's config.json, then connect once so the app picks it up.")
                         .font(.caption)
                         .foregroundStyle(Theme.dimText)
                 }

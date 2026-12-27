@@ -93,7 +93,7 @@ the latest stable Xcode, wraps the `.app` in a `Payload/` folder, zips it into
 
 | Tab | Content |
 |---|---|
-| **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. |
+| **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. When the PC is offline it shows a **Wake PC** button (Wake-on-LAN magic packet) and a setup guide for enabling WoL in Windows. |
 | **Downloads** | Active transfers: files still growing in watched folders (`.crdownload`, `.part`, `.tmp`, `.download`, or modified in the last 3 minutes, with speed from size deltas) and qBittorrent torrents (progress bar, size, speed, ETA). |
 | **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); launch buttons for whitelisted apps; buttons for whitelisted commands. |
 | **Settings** | Address (editable), masked token with copy button, connection status, instructions to run the agent, and the PC's allowed apps and commands. |
@@ -125,6 +125,7 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 | `token` | Pairing token, generated on first run |
 | `download_dirs` | Folders scanned for active downloads (default: the user's Downloads folder) |
 | `qbittorrent` | Optional `{ "url", "username", "password" }` for the qBittorrent WebUI (API v2) |
+| `mac_address` | The PC adapter's MAC address (e.g. `AA:BB:CC:DD:EE:FF`), used by the app to send a Wake-on-LAN packet when the PC is asleep or off |
 | `apps` | `{ "Display name": "C:\\path\\to\\app.exe" }` shown as launch buttons |
 | `commands` | `{ "Display name": "command line" }` shown as command buttons; nothing else can run |
 
@@ -155,10 +156,11 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 5. Added the one-line Windows setup script (`setup.ps1`), the launcher batch file, and
    published the repo to GitHub (`Frosty9999/pc-commander`).
 6. Added the GitHub Actions workflow that builds an unsigned `PCCommander.ipa` artifact.
+7. Added Wake-on-LAN: the agent config holds `mac_address`, the app caches it and sends a
+   magic packet over UDP broadcast from the Home tab when the PC is offline.
 
 ## Next up (roadmap)
 
-- Wake the PC from the phone (Wake-on-LAN magic packet; MAC in config).
 - A home screen widget with live CPU/memory/status.
 - List and end processes (top by memory and CPU, confirm before ending).
 - Multiple PCs (saved connections with a picker).
