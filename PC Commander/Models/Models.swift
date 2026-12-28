@@ -111,6 +111,26 @@ struct FileListing: Codable, Equatable {
     var entries: [FileEntry]
 }
 
+struct TimerStatus: Codable, Equatable {
+    var active: Bool
+    var action: String?
+    var remaining: Double
+    var total: Double
+    var endsAt: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case active, action, remaining, total
+        case endsAt = "ends_at"
+    }
+}
+
+struct TimerResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var timer: TimerStatus?
+}
+
 struct ProcessItem: Codable, Equatable, Identifiable {
     var pid: Int
     var name: String

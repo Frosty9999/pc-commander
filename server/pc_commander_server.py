@@ -985,12 +985,105 @@ def read_file_for_download(path):
 
 
 # --------------------------------------------------------------------------
+# Sleep timer
+# --------------------------------------------------------------------------
+
+class SleepTimer:
+    """Schedules one sleep or shutdown after a delay and reports what is left."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._action = None
+        self._ends_at = None
+        self._total = 0.0
+        self._cancel = None
+
+    def schedule(self, action, delay_seconds):
+        action = (action or "").strip().lower()
+        if action not in ("sleep", "shutdown"):
+            raise RuntimeError("action must be 'sleep' or 'shutdown'")
+        try:
+            delay = float(delay_seconds)
+        except (TypeError, ValueError):
+            raise RuntimeError("invalid delay")
+        if not (1 <= delay <= 86_400):
+            raise RuntimeError("delay must be between 1 second and 24 hours")
+
+        self.cancel()
+        event = threading.Event()
+        with self._lock:
+            self._action = action
+            self._ends_at = time.time() + delay
+            self._total = delay
+            self._cancel = event
+        threading.Thread(
+            target=self._run, args=(action, delay, event), daemon=True
+        ).start()
+        return self.status()
+
+    def _run(self, action, delay, event):
+        if event.wait(timeout=delay):
+            return
+        with self._lock:
+            if self._cancel is not event:
+                return
+            self._action = None
+            self._ends_at = None
+            self._total = 0.0
+            self._cancel = None
+        try:
+            run_action(CFG, action)
+        except Exception as e:
+            print(f"[timer] could not {action}: {e}")
+
+    def cancel(self):
+        with self._lock:
+            event = self._cancel
+            self._action = None
+            self._ends_at = None
+            self._total = 0.0
+            self._cancel = None
+        if event is not None:
+            event.set()
+        return self.status()
+
+    def status(self):
+        with self._lock:
+            if self._action is None or self._ends_at is None:
+                return {
+                    "active": False,
+                    "action": None,
+                    "remaining": 0.0,
+                    "total": 0.0,
+                    "ends_at": None,
+                }
+            remaining = max(0.0, self._ends_at - time.time())
+            return {
+                "active": True,
+                "action": self._action,
+                "remaining": round(remaining, 1),
+                "total": round(self._total, 1),
+                "ends_at": self._ends_at,
+            }
+
+
+def _describe_delay(seconds):
+    seconds = int(round(float(seconds)))
+    if seconds >= 3600 and seconds % 3600 == 0:
+        return f"{seconds // 3600} h"
+    if seconds >= 60 and seconds % 60 == 0:
+        return f"{seconds // 60} min"
+    return f"{seconds} s"
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
 CFG = load_config()
 STATS = StatsCollector()
 DOWNLOADS = DownloadsMonitor(CFG)
+TIMER = SleepTimer()
 
 
 def _json_bytes(payload):
@@ -1071,6 +1164,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_bytes(200, body, content_type)
             except Exception as e:
                 self._send(500, {"error": str(e)})
+        elif self.path == "/api/timer":
+            self._send(200, TIMER.status())
         elif self.path == "/api/config":
             # Only what the phone needs to render the UI.
             self._send(200, {
@@ -1102,6 +1197,17 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/keyboard":
                 message = run_keyboard_command(data)
                 self._send(200, {"ok": True, "message": message})
+            elif self.path == "/api/timer":
+                delay = data.get("delay_seconds", 0)
+                status = TIMER.schedule(data.get("action", ""), delay)
+                self._send(200, {
+                    "ok": True,
+                    "message": f"{status['action']} in {_describe_delay(delay)}",
+                    "timer": status,
+                })
+            elif self.path == "/api/timer/cancel":
+                status = TIMER.cancel()
+                self._send(200, {"ok": True, "message": "timer cancelled", "timer": status})
             else:
                 self._send(404, {"error": "not found"})
         except Exception as e:

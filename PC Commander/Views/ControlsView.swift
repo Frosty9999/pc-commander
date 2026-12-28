@@ -11,6 +11,7 @@ struct ControlsView: View {
     @State private var showScreenshot = false
     @State private var showTouchpad = false
     @State private var keyText = ""
+    @State private var timerAction = "sleep"
     @FocusState private var keyFieldFocused: Bool
 
     private struct PowerAction: Identifiable {
@@ -42,6 +43,7 @@ struct ControlsView: View {
 
                         mediaCard
                         systemCard
+                        timerCard
                         inputCard
                         displayCard
                         if let info = app.serverInfo,
@@ -181,6 +183,105 @@ struct ControlsView: View {
             .foregroundStyle(color)
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Sleep timer
+
+    private let timerDelays: [(minutes: Int, label: String)] = [
+        (15, "15 min"),
+        (30, "30 min"),
+        (60, "1 hour"),
+        (120, "2 hours"),
+    ]
+
+    private var timerCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+                SectionLabel("Sleep timer")
+                if let status = app.timerStatus, status.active {
+                    activeTimerView(status)
+                } else {
+                    Picker("Action", selection: $timerAction) {
+                        Text("Sleep").tag("sleep")
+                        Text("Shut down").tag("shutdown")
+                    }
+                    .pickerStyle(.segmented)
+
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                        ForEach(timerDelays, id: \.minutes) { delay in
+                            Button {
+                                Task {
+                                    await app.setSleepTimer(action: timerAction, minutes: delay.minutes)
+                                }
+                            } label: {
+                                Text(delay.label)
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(Theme.amber.opacity(0.15))
+                                    )
+                                    .foregroundStyle(Theme.amber)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if let message = app.timerMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                }
+            }
+        }
+    }
+
+    private func activeTimerView(_ status: TimerStatus) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "hourglass")
+                .font(.title2)
+                .foregroundStyle(Theme.amber)
+
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = max(0, status.remaining - context.date.timeIntervalSince(app.timerFetchedAt))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(status.action == "shutdown" ? "Shut down in" : "Sleep in")
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                    Text(formatCountdown(remaining))
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                }
+            }
+
+            Spacer()
+
+            Button {
+                Task { await app.cancelSleepTimer() }
+            } label: {
+                Text("Cancel")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.red)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(Theme.red.opacity(0.16)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func formatCountdown(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded(.up))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+        }
+        return String(format: "%02d:%02d", minutes, secs)
     }
 
     // MARK: - Input

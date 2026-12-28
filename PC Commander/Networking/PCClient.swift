@@ -136,6 +136,32 @@ struct PCClient {
         try await request("/api/files/download", query: [URLQueryItem(name: "path", value: path)])
     }
 
+    /// Current sleep timer state on the PC.
+    func timerStatus() async throws -> TimerStatus {
+        let data = try await request("/api/timer")
+        return try decode(TimerStatus.self, from: data)
+    }
+
+    /// Schedules sleep or shutdown after a delay, in seconds.
+    func setTimer(action: String, delaySeconds: Int) async throws -> TimerStatus {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "action": action,
+            "delay_seconds": delaySeconds,
+        ])
+        let data = try await request("/api/timer", method: "POST", body: body)
+        let decoded = try decode(TimerResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not set the timer.") }
+        return decoded.timer ?? TimerStatus(active: false, action: nil, remaining: 0, total: 0, endsAt: nil)
+    }
+
+    /// Cancels the active sleep timer, if any.
+    func cancelTimer() async throws -> TimerStatus {
+        let data = try await request("/api/timer/cancel", method: "POST", body: Data("{}".utf8))
+        let decoded = try decode(TimerResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not cancel the timer.") }
+        return decoded.timer ?? TimerStatus(active: false, action: nil, remaining: 0, total: 0, endsAt: nil)
+    }
+
     func action(_ name: String) async throws -> String {
         let body = try JSONSerialization.data(withJSONObject: ["action": name])
         let data = try await request("/api/action", method: "POST", body: body)

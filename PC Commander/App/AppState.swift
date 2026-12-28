@@ -52,6 +52,9 @@ final class AppState {
     var isLoadingScreenshot = false
     var mouseError: String?
     var keyboardError: String?
+    var timerStatus: TimerStatus?
+    var timerFetchedAt = Date()
+    var timerMessage: String?
 
     private var pollTask: Task<Void, Never>?
     private var client: PCClient? {
@@ -198,6 +201,10 @@ final class AppState {
             }
             if serverInfo == nil { refreshConfig() }
             syncWidgetSnapshot(snapshot, online: true)
+            if let timer = try? await client.timerStatus() {
+                timerStatus = timer
+                timerFetchedAt = Date()
+            }
         } catch {
             isReachable = false
             lastError = error.localizedDescription
@@ -339,6 +346,36 @@ final class AppState {
     func downloadFile(path: String) async throws -> Data {
         guard let client else { throw PCError.notConfigured }
         return try await client.downloadFile(path: path)
+    }
+
+    // MARK: - Sleep timer
+
+    @discardableResult
+    func setSleepTimer(action: String, minutes: Int) async -> Bool {
+        guard let client else { return false }
+        do {
+            timerStatus = try await client.setTimer(action: action, delaySeconds: minutes * 60)
+            timerFetchedAt = Date()
+            timerMessage = nil
+            return true
+        } catch {
+            timerMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func cancelSleepTimer() async -> Bool {
+        guard let client else { return false }
+        do {
+            timerStatus = try await client.cancelTimer()
+            timerFetchedAt = Date()
+            timerMessage = "Sleep timer cancelled."
+            return true
+        } catch {
+            timerMessage = error.localizedDescription
+            return false
+        }
     }
 
     // MARK: - Wake-on-LAN

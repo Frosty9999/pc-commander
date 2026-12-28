@@ -99,7 +99,7 @@ the latest stable Xcode, wraps the `.app` in a `Payload/` folder, zips it into
 | **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. When the PC is offline it shows a **Wake PC** button (Wake-on-LAN magic packet) and a setup guide for enabling WoL in Windows. The folder button in the top-right opens the **Files** browser: list folders under the configured roots, open subfolders, preview images, and save files to the phone. |
 | **Downloads** | Active transfers: files still growing in watched folders (`.crdownload`, `.part`, `.tmp`, `.download`, or modified in the last 3 minutes, with speed from size deltas) and qBittorrent torrents (progress bar, size, speed, ETA). |
 | **Processes** | Top processes by memory and CPU (up to 15 of each, merged), sorted by memory or CPU, refreshed every 2.5 s. Each row has an **End** button that asks for confirmation before terminating that PID. |
-| **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); **Touchpad** (drag to move the cursor, tap to left-click, two-finger tap to right-click, two-finger drag to scroll, plus explicit Left/Right click buttons); **Keyboard** (a text field to type on the PC plus a key bar with Enter, Esc, Tab, Backspace, arrows and Ctrl+C/V/A); **Capture screenshot** to view the PC's display in the app; launch buttons for whitelisted apps; buttons for whitelisted commands. |
+| **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); **Sleep timer** (sleep or shut down after 15 min, 30 min, 1 hour or 2 hours, with a live countdown and Cancel); **Touchpad** (drag to move the cursor, tap to left-click, two-finger tap to right-click, two-finger drag to scroll, plus explicit Left/Right click buttons); **Keyboard** (a text field to type on the PC plus a key bar with Enter, Esc, Tab, Backspace, arrows and Ctrl+C/V/A); **Capture screenshot** to view the PC's display in the app; launch buttons for whitelisted apps; buttons for whitelisted commands. |
 | **Settings** | Address (editable), masked token with copy button, connection status, instructions to run the agent, and the PC's allowed apps and commands. |
 
 First-run screen is a connect form explaining the agent and Tailscale.
@@ -131,6 +131,9 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | GET | `/api/screenshot` | JPEG image of the PC's primary display (not JSON) |
 | GET | `/api/files?path=` | `{ path, parent, roots, entries: [{ name, path, is_dir, size, modified }] }` — lists a folder inside `file_roots`; empty `path` = the default root. 403 when outside the roots |
 | GET | `/api/files/download?path=` | Raw bytes of a file inside `file_roots` with `Content-Disposition: attachment` |
+| GET | `/api/timer` | `{ active, action, remaining, total, ends_at }` — current sleep timer state and seconds left |
+| POST | `/api/timer` | Body `{ "action": "sleep" \| "shutdown", "delay_seconds": 900 }` → `{ ok, message, timer }`; schedules the action (1 s–24 h) |
+| POST | `/api/timer/cancel` | Cancels the timer → `{ ok, message, timer }` |
 | POST | `/api/action` | Body `{ "action": "..." }` → `{ ok, message }` or `{ ok: false, error }` (HTTP 400) |
 | POST | `/api/processes/kill` | Body `{ "pid": 1234, "name": "chrome.exe" }` → ends that one process. The name must still match the PID, and the agent refuses to end itself |
 | POST | `/api/mouse` | Body `{ "command": "move", "dx": 12, "dy": -4 }`, `{ "command": "click", "button": "left" \| "right" }` or `{ "command": "scroll", "dy": 3 }` (wheel notches, positive = up) → moves the cursor, clicks or scrolls on Windows |
@@ -198,10 +201,11 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 14. Added the Files browser: `/api/files` and `/api/files/download` restricted to
     `file_roots`, with a Folder view in the app for opening subfolders, previewing
     images and saving files to the phone.
+15. Added the sleep timer: the agent schedules sleep or shutdown after a delay and
+    reports the remaining time; Controls shows a live countdown and a Cancel button.
 
 ## Next up (roadmap)
 
-- Add a sleep timer.
 - Manage launch buttons from the app.
 - Lock the app with Face ID.
 - Multiple PCs (saved connections with a picker).
