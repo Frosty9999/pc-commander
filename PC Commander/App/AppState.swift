@@ -329,6 +329,18 @@ final class AppState {
         }
     }
 
+    // MARK: - Files
+
+    func fileListing(path: String?) async throws -> FileListing {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.listFiles(path: path)
+    }
+
+    func downloadFile(path: String) async throws -> Data {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.downloadFile(path: path)
+    }
+
     // MARK: - Wake-on-LAN
 
     @discardableResult

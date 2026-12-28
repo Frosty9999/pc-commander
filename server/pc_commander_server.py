@@ -53,6 +53,8 @@ DEFAULT_CONFIG = {
     # MAC address of this PC's network adapter, used by the phone to send a
     # Wake-on-LAN packet when the PC is asleep or off, e.g. "AA:BB:CC:DD:EE:FF".
     "mac_address": "",
+    # Folders the phone may browse and download from. Default: the user's home folder.
+    "file_roots": [os.path.expanduser("~")],
     # Apps the phone may launch: display name -> executable path.
     "apps": {},
     # Commands the phone may run: display name -> command line.
@@ -908,6 +910,81 @@ def run_keyboard_command(data):
 
 
 # --------------------------------------------------------------------------
+# Files
+# --------------------------------------------------------------------------
+
+def _file_roots():
+    roots = []
+    for root in (CFG.get("file_roots") or [os.path.expanduser("~")]):
+        try:
+            roots.append(os.path.realpath(os.path.expandvars(os.path.expanduser(str(root)))))
+        except Exception:
+            continue
+    return roots
+
+
+def _allowed_real_path(path):
+    """Returns the real path if it sits inside a configured file root."""
+    if not path:
+        roots = _file_roots()
+        if not roots:
+            raise RuntimeError("no file roots are configured")
+        return roots[0]
+    real = os.path.realpath(path)
+    real_key = os.path.normcase(real)
+    for root in _file_roots():
+        root_key = os.path.normcase(root).rstrip(os.sep)
+        if real_key == root_key or real_key.startswith(root_key + os.sep):
+            return real
+    raise PermissionError("that path is outside the configured file roots")
+
+
+def _within_any_root(path):
+    try:
+        _allowed_real_path(path)
+        return True
+    except Exception:
+        return False
+
+
+def list_directory(path):
+    real = _allowed_real_path(path)
+    if not os.path.isdir(real):
+        raise RuntimeError("not a folder")
+    entries = []
+    try:
+        with os.scandir(real) as iterator:
+            for entry in iterator:
+                try:
+                    st = entry.stat()
+                    is_dir = entry.is_dir()
+                except Exception:
+                    continue
+                entries.append({
+                    "name": entry.name,
+                    "path": os.path.join(real, entry.name),
+                    "is_dir": is_dir,
+                    "size": 0 if is_dir else st.st_size,
+                    "modified": st.st_mtime,
+                })
+    except PermissionError:
+        raise RuntimeError("not allowed to read that folder")
+    entries.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
+    parent = os.path.dirname(real)
+    if parent == real or not _within_any_root(parent):
+        parent = None
+    return {"path": real, "parent": parent, "roots": _file_roots(), "entries": entries}
+
+
+def read_file_for_download(path):
+    real = _allowed_real_path(path)
+    if not os.path.isfile(real):
+        raise RuntimeError("not a file")
+    with open(real, "rb") as f:
+        return f.read(), os.path.basename(real)
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
@@ -941,6 +1018,34 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_file(self, code, body, name):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header(
+            "Content-Disposition",
+            "attachment; filename*=UTF-8''" + urllib.parse.quote(name),
+        )
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _handle_files(self):
+        parsed = urllib.parse.urlparse(self.path)
+        query = urllib.parse.parse_qs(parsed.query)
+        requested = query.get("path", [""])[0]
+        try:
+            if parsed.path == "/api/files":
+                self._send(200, list_directory(requested))
+            elif parsed.path == "/api/files/download":
+                body, name = read_file_for_download(requested)
+                self._send_file(200, body, name)
+            else:
+                self._send(404, {"error": "not found"})
+        except PermissionError as e:
+            self._send(403, {"error": str(e)})
+        except Exception as e:
+            self._send(400, {"error": str(e)})
+
     def _authorized(self):
         token = self.headers.get("X-PC-Token", "")
         return bool(token) and hmac.compare_digest(token, CFG.get("token", ""))
@@ -954,6 +1059,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/status":
             self._send(200, STATS.snapshot())
+        elif self.path.startswith("/api/files"):
+            self._handle_files()
         elif self.path == "/api/downloads":
             self._send(200, DOWNLOADS.snapshot())
         elif self.path == "/api/processes":

@@ -32,8 +32,12 @@ struct PCClient {
 
     // MARK: - Requests
 
-    private func request(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
-        guard let url = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)?.url else {
+    private func request(_ path: String, method: String = "GET", body: Data? = nil, query: [URLQueryItem]? = nil) async throws -> Data {
+        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        if let query {
+            components?.queryItems = query
+        }
+        guard let url = components?.url else {
             throw PCError.badAddress
         }
         var request = URLRequest(url: url)
@@ -118,6 +122,18 @@ struct PCClient {
         let data = try await request("/api/keyboard", method: "POST", body: body)
         let decoded = try decode(ActionResponse.self, from: data)
         if !decoded.ok { throw PCError.server(decoded.error ?? "Keyboard command failed.") }
+    }
+
+    /// Lists a folder inside the agent's configured file roots. nil = default root.
+    func listFiles(path: String?) async throws -> FileListing {
+        let query = path.map { [URLQueryItem(name: "path", value: $0)] }
+        let data = try await request("/api/files", query: query)
+        return try decode(FileListing.self, from: data)
+    }
+
+    /// Downloads a file from inside the agent's configured file roots.
+    func downloadFile(path: String) async throws -> Data {
+        try await request("/api/files/download", query: [URLQueryItem(name: "path", value: path)])
     }
 
     func action(_ name: String) async throws -> String {

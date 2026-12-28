@@ -8,6 +8,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppState.self) private var app
     @State private var showWakeHelp = false
+    @State private var showFiles = false
 
     var body: some View {
         NavigationStack {
@@ -33,8 +34,22 @@ struct HomeView: View {
             }
             .navigationTitle("Home")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showFiles = true
+                    } label: {
+                        Image(systemName: "folder")
+                            .foregroundStyle(Theme.cyan)
+                    }
+                    .accessibilityLabel("Browse PC files")
+                }
+            }
             .sheet(isPresented: $showWakeHelp) {
                 WakeHelpView()
+            }
+            .sheet(isPresented: $showFiles) {
+                FilesView()
             }
         }
     }

@@ -96,7 +96,7 @@ the latest stable Xcode, wraps the `.app` in a `Payload/` folder, zips it into
 
 | Tab | Content |
 |---|---|
-| **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. When the PC is offline it shows a **Wake PC** button (Wake-on-LAN magic packet) and a setup guide for enabling WoL in Windows. |
+| **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. When the PC is offline it shows a **Wake PC** button (Wake-on-LAN magic packet) and a setup guide for enabling WoL in Windows. The folder button in the top-right opens the **Files** browser: list folders under the configured roots, open subfolders, preview images, and save files to the phone. |
 | **Downloads** | Active transfers: files still growing in watched folders (`.crdownload`, `.part`, `.tmp`, `.download`, or modified in the last 3 minutes, with speed from size deltas) and qBittorrent torrents (progress bar, size, speed, ETA). |
 | **Processes** | Top processes by memory and CPU (up to 15 of each, merged), sorted by memory or CPU, refreshed every 2.5 s. Each row has an **End** button that asks for confirmation before terminating that PID. |
 | **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); **Touchpad** (drag to move the cursor, tap to left-click, two-finger tap to right-click, two-finger drag to scroll, plus explicit Left/Right click buttons); **Keyboard** (a text field to type on the PC plus a key bar with Enter, Esc, Tab, Backspace, arrows and Ctrl+C/V/A); **Capture screenshot** to view the PC's display in the app; launch buttons for whitelisted apps; buttons for whitelisted commands. |
@@ -129,6 +129,8 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | GET | `/api/config` | `{ apps: [names], commands: [names], host, mac_address }` |
 | GET | `/api/processes` | `{ processes: [{ pid, name, memory, cpu }], time }` — top 15 by memory merged with top 15 by CPU |
 | GET | `/api/screenshot` | JPEG image of the PC's primary display (not JSON) |
+| GET | `/api/files?path=` | `{ path, parent, roots, entries: [{ name, path, is_dir, size, modified }] }` — lists a folder inside `file_roots`; empty `path` = the default root. 403 when outside the roots |
+| GET | `/api/files/download?path=` | Raw bytes of a file inside `file_roots` with `Content-Disposition: attachment` |
 | POST | `/api/action` | Body `{ "action": "..." }` → `{ ok, message }` or `{ ok: false, error }` (HTTP 400) |
 | POST | `/api/processes/kill` | Body `{ "pid": 1234, "name": "chrome.exe" }` → ends that one process. The name must still match the PID, and the agent refuses to end itself |
 | POST | `/api/mouse` | Body `{ "command": "move", "dx": 12, "dy": -4 }`, `{ "command": "click", "button": "left" \| "right" }` or `{ "command": "scroll", "dy": 3 }` (wheel notches, positive = up) → moves the cursor, clicks or scrolls on Windows |
@@ -147,6 +149,7 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 | `download_dirs` | Folders scanned for active downloads (default: the user's Downloads folder) |
 | `qbittorrent` | Optional `{ "url", "username", "password" }` for the qBittorrent WebUI (API v2) |
 | `mac_address` | The PC adapter's MAC address (e.g. `AA:BB:CC:DD:EE:FF`), used by the app to send a Wake-on-LAN packet when the PC is asleep or off |
+| `file_roots` | Folders the Files browser and file download may read from (default: `[home folder]`); paths outside these are refused |
 | `apps` | `{ "Display name": "C:\\path\\to\\app.exe" }` shown as launch buttons |
 | `commands` | `{ "Display name": "command line" }` shown as command buttons; nothing else can run |
 
@@ -192,10 +195,12 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
     two-finger scroll to a new `/api/mouse` endpoint on the agent.
 13. Added keyboard control: a text field and key bar in Controls that type text and
     press keys/shortcuts through a new `/api/keyboard` endpoint (Windows `SendInput`).
+14. Added the Files browser: `/api/files` and `/api/files/download` restricted to
+    `file_roots`, with a Folder view in the app for opening subfolders, previewing
+    images and saving files to the phone.
 
 ## Next up (roadmap)
 
-- Browse and download files from the PC.
 - Add a sleep timer.
 - Manage launch buttons from the app.
 - Lock the app with Face ID.

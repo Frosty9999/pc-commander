@@ -84,6 +84,33 @@ struct ProcessesResponse: Codable, Equatable {
     var time: Double
 }
 
+struct FileEntry: Codable, Equatable, Identifiable, Hashable {
+    var name: String
+    var path: String
+    var isDir: Bool
+    var size: Double
+    var modified: Double
+
+    var id: String { path }
+
+    var isImage: Bool {
+        let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tiff", "tif"]
+        return imageExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, path, size, modified
+        case isDir = "is_dir"
+    }
+}
+
+struct FileListing: Codable, Equatable {
+    var path: String
+    var parent: String?
+    var roots: [String]
+    var entries: [FileEntry]
+}
+
 struct ProcessItem: Codable, Equatable, Identifiable {
     var pid: Int
     var name: String
