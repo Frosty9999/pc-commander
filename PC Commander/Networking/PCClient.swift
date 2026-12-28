@@ -102,8 +102,11 @@ struct PCClient {
         }
         if http.statusCode == 401 { throw PCError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {
-            if let action = try? JSONDecoder().decode(ActionResponse.self, from: data),
-               let message = action.error {
+            if http.statusCode == 404 {
+                throw PCError.server("The PC's agent is an older version and doesn't support this yet. Re-run the setup script on the PC to update it.")
+            }
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let message = object["error"] as? String {
                 throw PCError.server(message)
             }
             throw PCError.server("PC returned status \(http.statusCode).")

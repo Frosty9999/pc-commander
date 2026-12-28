@@ -27,10 +27,15 @@ irm https://raw.githubusercontent.com/Frosty9999/pc-commander/main/server/setup.
 
 The script:
 
-1. Finds Python (`python` or `py`), and installs Python 3.12 with `winget` if it is missing.
-2. Downloads `pc_commander_server.py` and `start_agent.bat` into `%USERPROFILE%\PCCommander`.
-3. Installs `psutil` if pip is available (enables network rate, battery, faster CPU sampling).
-4. Starts the agent.
+1. Stops any agent already running from `%USERPROFILE%\PCCommander` (so an update replaces the old one instead of colliding on the port).
+2. Finds Python (`python` or `py`), and installs Python 3.12 with `winget` if it is missing.
+3. Downloads the latest `pc_commander_server.py` and `start_agent.bat` into `%USERPROFILE%\PCCommander`.
+4. Installs `psutil` if pip is available (enables network rate, battery, faster CPU sampling).
+5. Starts the agent.
+
+**To update the PC agent later, run the same one-line command again.** The app's newer
+features need the newer agent; until it is updated their endpoints answer 404 and the app
+says the agent is an older version. `config.json` (token, settings) is left untouched.
 
 The agent window prints its addresses and the **pairing token**. Keep the window open
 while using the app. Next time, double-click `%USERPROFILE%\PCCommander\start_agent.bat`,
@@ -319,6 +324,9 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 38. Added GPU stats: the agent reads `nvidia-smi` (cached for two seconds, and disabled
     after the first "not found") and puts `gpu` in `/api/status`; Home shows a compact GPU
     card with load and VRAM when it is present.
+39. Handled stale agents: a 404 from the PC now reads as "the agent is an older version,
+    re-run the setup script", and `setup.ps1` stops any running agent before downloading
+    and starting the new one so an update actually takes effect.
 
 ## Next up (roadmap)
 

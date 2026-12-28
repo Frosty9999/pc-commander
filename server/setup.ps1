@@ -46,6 +46,16 @@ if (-not $python) {
 
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
+# Stop an older agent that may still be holding the port, so the freshly
+# downloaded one is the one that starts below.
+$running = Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and $_.CommandLine -like '*pc_commander_server.py*' }
+foreach ($proc in $running) {
+    Write-Host "Stopping the running agent (PID $($proc.ProcessId)) ..."
+    try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop } catch { }
+}
+if ($running) { Start-Sleep -Milliseconds 800 }
+
 Write-Host "Downloading the agent to $dir ..."
 Invoke-WebRequest -Uri "$base/pc_commander_server.py" -OutFile $serverPath -UseBasicParsing
 Invoke-WebRequest -Uri "$base/start_agent.bat" -OutFile $batPath -UseBasicParsing
