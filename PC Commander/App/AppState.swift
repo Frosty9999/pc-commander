@@ -50,6 +50,7 @@ final class AppState {
     var screenshot: UIImage?
     var screenshotError: String?
     var isLoadingScreenshot = false
+    var mouseError: String?
 
     private var pollTask: Task<Void, Never>?
     private var client: PCClient? {
@@ -231,6 +232,69 @@ final class AppState {
             }
         } catch {
             screenshotError = error.localizedDescription
+        }
+    }
+
+    // MARK: - Mouse (touchpad)
+
+    private var pendingMoveX: Double = 0
+    private var pendingMoveY: Double = 0
+    private var moveFlushScheduled = false
+    private var moveSending = false
+    private var scrollRemainder: Double = 0
+
+    /// Touchpad dragging: points on the phone, scaled to PC cursor pixels and
+    /// flushed about every 16 ms so the network isn't hit on every touch event.
+    func queueMouseMove(dx: Double, dy: Double) {
+        pendingMoveX += dx
+        pendingMoveY += dy
+        scheduleMoveFlush()
+    }
+
+    private func scheduleMoveFlush() {
+        guard !moveFlushScheduled, !moveSending else { return }
+        moveFlushScheduled = true
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            await self?.flushMouseMove()
+        }
+    }
+
+    private func flushMouseMove() async {
+        moveFlushScheduled = false
+        let dx = pendingMoveX * 2.5
+        let dy = pendingMoveY * 2.5
+        pendingMoveX = 0
+        pendingMoveY = 0
+        guard abs(dx) >= 1 || abs(dy) >= 1 else { return }
+        moveSending = true
+        await sendMouse(["command": "move", "dx": dx, "dy": dy])
+        moveSending = false
+        if pendingMoveX != 0 || pendingMoveY != 0 {
+            scheduleMoveFlush()
+        }
+    }
+
+    /// Two-finger drag: every 24 points of vertical travel becomes one wheel notch.
+    func queueScroll(dy: Double) {
+        scrollRemainder += dy
+        let notches = Int(scrollRemainder / 24)
+        guard notches != 0 else { return }
+        scrollRemainder -= Double(notches) * 24
+        Task { await sendMouse(["command": "scroll", "dy": notches]) }
+    }
+
+    func mouseClick(_ button: String) {
+        Task { await sendMouse(["command": "click", "button": button]) }
+    }
+
+    private func sendMouse(_ payload: [String: Any]) async {
+        guard let client else { return }
+        do {
+            try await client.mouse(payload)
+            mouseError = nil
+        } catch {
+            mouseError = error.localizedDescription
         }
     }
 

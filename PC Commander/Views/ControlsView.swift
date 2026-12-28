@@ -9,6 +9,7 @@ struct ControlsView: View {
     @Environment(AppState.self) private var app
     @State private var pendingConfirmation: PowerAction?
     @State private var showScreenshot = false
+    @State private var showTouchpad = false
 
     private struct PowerAction: Identifiable {
         let id: String
@@ -39,6 +40,7 @@ struct ControlsView: View {
 
                         mediaCard
                         systemCard
+                        inputCard
                         displayCard
                         if let info = app.serverInfo,
                            !info.apps.isEmpty || !info.commands.isEmpty {
@@ -78,6 +80,9 @@ struct ControlsView: View {
             }
             .sheet(isPresented: $showScreenshot) {
                 ScreenshotView()
+            }
+            .sheet(isPresented: $showTouchpad) {
+                TouchpadSheet()
             }
         }
     }
@@ -174,6 +179,38 @@ struct ControlsView: View {
             .foregroundStyle(color)
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Input
+
+    private var inputCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionLabel("Input")
+                Button {
+                    showTouchpad = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "computermouse")
+                        Text("Touchpad")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .opacity(0.6)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .padding(.horizontal, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Theme.cyan.opacity(0.15))
+                    )
+                    .foregroundStyle(Theme.cyan)
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     // MARK: - Display

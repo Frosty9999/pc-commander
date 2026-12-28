@@ -683,6 +683,80 @@ def capture_screenshot():
 
 
 # --------------------------------------------------------------------------
+# Mouse
+# --------------------------------------------------------------------------
+
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_WHEEL = 0x0800
+WHEEL_DELTA = 120
+
+_mouse_lock = threading.Lock()
+
+
+def _mouse_event(flags, dx=0, dy=0, data=0):
+    ctypes.windll.user32.mouse_event(flags, dx, dy, data, 0)
+
+
+def mouse_move(dx, dy):
+    """Moves the cursor by a relative amount in pixels."""
+    if not IS_WINDOWS:
+        raise RuntimeError("mouse control is only implemented on Windows")
+    dx = int(round(float(dx)))
+    dy = int(round(float(dy)))
+    if dx == 0 and dy == 0:
+        return "no movement"
+    with _mouse_lock:
+        _mouse_event(MOUSEEVENTF_MOVE, dx, dy)
+    return f"moved {dx},{dy}"
+
+
+def mouse_click(button="left"):
+    if not IS_WINDOWS:
+        raise RuntimeError("mouse control is only implemented on Windows")
+    if button == "right":
+        down, up = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
+    elif button in ("left", None, ""):
+        down, up = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
+    else:
+        raise RuntimeError(f"unsupported button '{button}'")
+    with _mouse_lock:
+        _mouse_event(down)
+        time.sleep(0.02)
+        _mouse_event(up)
+    return f"{button} click"
+
+
+def mouse_scroll(amount):
+    """Scrolls by wheel notches: positive scrolls up (away from the user)."""
+    if not IS_WINDOWS:
+        raise RuntimeError("mouse control is only implemented on Windows")
+    notches = int(round(float(amount)))
+    if notches == 0:
+        return "no scroll"
+    step = WHEEL_DELTA if notches > 0 else -WHEEL_DELTA
+    with _mouse_lock:
+        for _ in range(abs(notches)):
+            _mouse_event(MOUSEEVENTF_WHEEL, 0, 0, step)
+            time.sleep(0.01)
+    return f"scrolled {notches}"
+
+
+def run_mouse_command(data):
+    command = data.get("command", "")
+    if command == "move":
+        return mouse_move(data.get("dx", 0), data.get("dy", 0))
+    if command == "click":
+        return mouse_click(data.get("button", "left"))
+    if command == "scroll":
+        return mouse_scroll(data.get("dy", 0))
+    raise RuntimeError(f"unknown mouse command '{command}'")
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
@@ -763,6 +837,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True, "message": message})
             elif self.path == "/api/processes/kill":
                 message = end_process(data.get("pid"), data.get("name"))
+                self._send(200, {"ok": True, "message": message})
+            elif self.path == "/api/mouse":
+                message = run_mouse_command(data)
                 self._send(200, {"ok": True, "message": message})
             else:
                 self._send(404, {"error": "not found"})

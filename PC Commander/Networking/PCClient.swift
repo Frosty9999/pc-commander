@@ -104,6 +104,14 @@ struct PCClient {
         try await request("/api/screenshot")
     }
 
+    /// Sends a mouse command: move, click or scroll.
+    func mouse(_ payload: [String: Any]) async throws {
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let data = try await request("/api/mouse", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Mouse command failed.") }
+    }
+
     func action(_ name: String) async throws -> String {
         let body = try JSONSerialization.data(withJSONObject: ["action": name])
         let data = try await request("/api/action", method: "POST", body: body)
