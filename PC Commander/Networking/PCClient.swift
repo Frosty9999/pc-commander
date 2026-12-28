@@ -15,6 +15,8 @@ struct PCClient {
     /// Accepts "100.64.0.5:8765", "http://100.64.0.5:8765", a bare host, or a
     /// tunnel URL such as "https://pc.example.ts.net".
     /// Without a port, http uses the agent's 8765 and https keeps its standard 443.
+    /// The agent itself only speaks plain http, so an https URL on a raw IP
+    /// address (which can't be a Funnel hostname) is treated as http on 8765.
     static func makeBaseURL(from input: String) -> URL? {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -24,10 +26,48 @@ struct PCClient {
         guard var components = URLComponents(string: text) else { return nil }
         if components.scheme != "http" && components.scheme != "https" { return nil }
         guard let host = components.host, !host.isEmpty else { return nil }
-        if components.port == nil && components.scheme == "http" {
+        if components.scheme == "https", isIPLiteral(host) {
+            // The agent speaks plain http on every port, and a raw IP can't be
+            // a Funnel hostname, so drop https for IP addresses.
+            components.scheme = "http"
+            if components.port == nil || components.port == 443 {
+                components.port = 8765
+            }
+        } else if components.port == nil && components.scheme == "http" {
             components.port = 8765
         }
         return components.url
+    }
+
+    /// True for IPv4 literals and anything with a colon (IPv6).
+    private static func isIPLiteral(_ host: String) -> Bool {
+        if host.contains(":") { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        return parts.allSatisfy { part in
+            !part.isEmpty && part.count <= 3
+                && part.allSatisfy(\.isNumber)
+                && (Int(part) ?? 256) <= 255
+        }
+    }
+
+    /// Turns URLSession errors into messages that name the usual cause.
+    private static func describe(_ error: Error) -> String {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .secureConnectionFailed, .serverCertificateUntrusted,
+                 .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+                 .serverCertificateHasUnknownRoot, .clientCertificateRejected:
+                return "TLS failed: the agent speaks plain http. Use http://<PC address>:8765, or run Tailscale Funnel for an https address."
+            case .timedOut:
+                return "The PC didn't answer in time. Make sure it is awake and the agent is running."
+            case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+                return "Can't reach that address. Check the PC is on and the agent is running."
+            default:
+                break
+            }
+        }
+        return error.localizedDescription
     }
 
     // MARK: - Requests
@@ -54,7 +94,7 @@ struct PCClient {
         do {
             (data, response) = try await URLSession.shared.data(for: request)
         } catch {
-            throw PCError.transport(error.localizedDescription)
+            throw PCError.transport(Self.describe(error))
         }
 
         guard let http = response as? HTTPURLResponse else {

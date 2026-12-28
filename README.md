@@ -74,6 +74,11 @@ while dashing, and an account can be deactivated regardless.
 Open the app, enter the address (e.g. `100.64.0.5:8765`) and the token from the agent
 window, tap **Connect**. Settings → Edit changes the address or token later.
 
+The agent speaks plain http. An `https://` address is meant for a tunnel hostname such as
+`https://pc.example.ts.net`; if one is typed on a raw IP address the app treats it as
+`http://<ip>:8765`, and a TLS failure over a hostname shows a message saying the agent is
+plain http or that Tailscale Funnel is not running.
+
 ## 4. Install the app on the iPhone (sideload)
 
 The app is installed as an unsigned `.ipa` and re-signed on your PC with a free Apple ID:
