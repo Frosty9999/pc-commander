@@ -11,6 +11,7 @@ Standard library only. psutil is used when installed but is optional.
 Run:  python pc_commander_server.py
 """
 
+import base64
 import ctypes
 import hmac
 import json
@@ -21,6 +22,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -627,6 +629,60 @@ def end_process(pid, expected_name=None):
 
 
 # --------------------------------------------------------------------------
+# Screenshot
+# --------------------------------------------------------------------------
+
+def capture_screenshot():
+    """Captures the primary display and returns (image_bytes, content_type)."""
+    if IS_WINDOWS:
+        script = (
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+            "$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;"
+            "$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
+            "$g=[System.Drawing.Graphics]::FromImage($bmp);"
+            "$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);"
+            "$ms=New-Object System.IO.MemoryStream;"
+            "$bmp.Save($ms,[System.Drawing.Imaging.ImageFormat]::Jpeg);"
+            "[Convert]::ToBase64String($ms.ToArray())"
+        )
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        raw = "".join(result.stdout.split())
+        if result.returncode != 0 or not raw:
+            raise RuntimeError("screenshot failed")
+        return base64.b64decode(raw), "image/jpeg"
+
+    if sys.platform == "darwin":
+        tmp = os.path.join(tempfile.gettempdir(), "pc_commander_shot.jpg")
+        subprocess.run(["screencapture", "-x", "-t", "jpg", tmp], check=True, timeout=20)
+        with open(tmp, "rb") as f:
+            data = f.read()
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return data, "image/jpeg"
+
+    tmp = os.path.join(tempfile.gettempdir(), "pc_commander_shot.jpg")
+    for cmd in (["import", "-window", "root", tmp], ["scrot", "-o", tmp]):
+        try:
+            subprocess.run(cmd, check=True, timeout=20)
+            with open(tmp, "rb") as f:
+                data = f.read()
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return data, "image/jpeg"
+        except Exception:
+            continue
+    raise RuntimeError("no screenshot tool available on this system")
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
@@ -653,6 +709,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_bytes(self, code, body, content_type):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def _authorized(self):
         token = self.headers.get("X-PC-Token", "")
         return bool(token) and hmac.compare_digest(token, CFG.get("token", ""))
@@ -670,6 +733,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, DOWNLOADS.snapshot())
         elif self.path == "/api/processes":
             self._send(200, {"processes": top_processes(), "time": time.time()})
+        elif self.path == "/api/screenshot":
+            try:
+                body, content_type = capture_screenshot()
+                self._send_bytes(200, body, content_type)
+            except Exception as e:
+                self._send(500, {"error": str(e)})
         elif self.path == "/api/config":
             # Only what the phone needs to render the UI.
             self._send(200, {

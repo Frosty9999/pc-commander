@@ -40,6 +40,9 @@ final class AppState {
     var lastActionMessage: String?
     var wakeMessage: String?
     var processMessage: String?
+    var screenshot: UIImage?
+    var screenshotError: String?
+    var isLoadingScreenshot = false
 
     private var pollTask: Task<Void, Never>?
     private var client: PCClient? {
@@ -105,6 +108,8 @@ final class AppState {
         downloads = []
         processes = []
         processMessage = nil
+        screenshot = nil
+        screenshotError = nil
         serverInfo = nil
         history = []
         isReachable = false
@@ -171,6 +176,25 @@ final class AppState {
                     wakeMac = mac
                 }
             }
+        }
+    }
+
+    // MARK: - Screenshot
+
+    func captureScreenshot() async {
+        guard let client else { return }
+        isLoadingScreenshot = true
+        screenshotError = nil
+        defer { isLoadingScreenshot = false }
+        do {
+            let data = try await client.screenshot()
+            if let image = UIImage(data: data) {
+                screenshot = image
+            } else {
+                screenshotError = "The PC sent an image the app couldn't read."
+            }
+        } catch {
+            screenshotError = error.localizedDescription
         }
     }
 

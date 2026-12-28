@@ -99,6 +99,11 @@ struct PCClient {
         return decoded.message ?? "Ended"
     }
 
+    /// JPEG capture of the PC's primary display, over the same authenticated connection.
+    func screenshot() async throws -> Data {
+        try await request("/api/screenshot")
+    }
+
     func action(_ name: String) async throws -> String {
         let body = try JSONSerialization.data(withJSONObject: ["action": name])
         let data = try await request("/api/action", method: "POST", body: body)

@@ -8,6 +8,7 @@ import SwiftUI
 struct ControlsView: View {
     @Environment(AppState.self) private var app
     @State private var pendingConfirmation: PowerAction?
+    @State private var showScreenshot = false
 
     private struct PowerAction: Identifiable {
         let id: String
@@ -38,6 +39,7 @@ struct ControlsView: View {
 
                         mediaCard
                         systemCard
+                        displayCard
                         if let info = app.serverInfo,
                            !info.apps.isEmpty || !info.commands.isEmpty {
                             shortcutsCard(info)
@@ -73,6 +75,9 @@ struct ControlsView: View {
                 }
             } message: {
                 Text(pendingConfirmation?.message ?? "")
+            }
+            .sheet(isPresented: $showScreenshot) {
+                ScreenshotView()
             }
         }
     }
@@ -169,6 +174,51 @@ struct ControlsView: View {
             .foregroundStyle(color)
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Display
+
+    private var displayCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionLabel("Display")
+                Button {
+                    Task {
+                        await app.captureScreenshot()
+                        if app.screenshot != nil {
+                            showScreenshot = true
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if app.isLoadingScreenshot {
+                            ProgressView().tint(Theme.cyan)
+                        } else {
+                            Image(systemName: "camera.viewfinder")
+                        }
+                        Text(app.isLoadingScreenshot ? "Capturing…" : "Capture screenshot")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .padding(.horizontal, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Theme.cyan.opacity(0.15))
+                    )
+                    .foregroundStyle(Theme.cyan)
+                }
+                .buttonStyle(.plain)
+                .disabled(app.isLoadingScreenshot || !app.isReachable)
+
+                if let error = app.screenshotError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
+                }
+            }
+        }
     }
 
     // MARK: - Whitelisted apps & commands
