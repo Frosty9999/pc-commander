@@ -39,6 +39,7 @@ final class AppState {
     private(set) var downloads: [DownloadItem] = []
     private(set) var processes: [ProcessItem] = []
     private(set) var serverInfo: ServerInfo?
+    private(set) var shortcuts = ShortcutsResponse(apps: [], commands: [])
     private(set) var history: [CPUPoint] = []
 
     var isReachable = false
@@ -376,6 +377,31 @@ final class AppState {
             timerMessage = error.localizedDescription
             return false
         }
+    }
+
+    // MARK: - Launch shortcuts
+
+    func fetchShortcuts() async throws {
+        guard let client else { throw PCError.notConfigured }
+        let result = try await client.shortcuts()
+        applyShortcuts(result)
+    }
+
+    func updateShortcut(_ payload: [String: Any]) async throws {
+        guard let client else { throw PCError.notConfigured }
+        let result = try await client.updateShortcut(payload)
+        applyShortcuts(result)
+    }
+
+    private func applyShortcuts(_ result: ShortcutsResponse) {
+        shortcuts = result
+        let host = serverInfo?.host ?? snapshot?.host ?? ""
+        serverInfo = ServerInfo(
+            apps: result.apps.map(\.name),
+            commands: result.commands.map(\.name),
+            host: host,
+            macAddress: serverInfo?.macAddress
+        )
     }
 
     // MARK: - Wake-on-LAN

@@ -162,6 +162,21 @@ struct PCClient {
         return decoded.timer ?? TimerStatus(active: false, action: nil, remaining: 0, total: 0, endsAt: nil)
     }
 
+    /// Full list of whitelisted apps and commands with their targets.
+    func shortcuts() async throws -> ShortcutsResponse {
+        let data = try await request("/api/shortcuts")
+        return try decode(ShortcutsResponse.self, from: data)
+    }
+
+    /// Adds, renames or removes a whitelisted app/command on the PC.
+    func updateShortcut(_ payload: [String: Any]) async throws -> ShortcutsResponse {
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let data = try await request("/api/shortcuts", method: "POST", body: body)
+        let decoded = try decode(ShortcutUpdateResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not update the shortcut.") }
+        return ShortcutsResponse(apps: decoded.apps ?? [], commands: decoded.commands ?? [])
+    }
+
     func action(_ name: String) async throws -> String {
         let body = try JSONSerialization.data(withJSONObject: ["action": name])
         let data = try await request("/api/action", method: "POST", body: body)

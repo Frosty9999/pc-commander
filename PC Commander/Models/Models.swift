@@ -131,6 +131,26 @@ struct TimerResponse: Codable {
     var timer: TimerStatus?
 }
 
+struct ShortcutItem: Codable, Equatable, Identifiable, Hashable {
+    var name: String
+    var target: String
+
+    var id: String { name }
+}
+
+struct ShortcutsResponse: Codable, Equatable {
+    var apps: [ShortcutItem]
+    var commands: [ShortcutItem]
+}
+
+struct ShortcutUpdateResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var apps: [ShortcutItem]?
+    var commands: [ShortcutItem]?
+}
+
 struct ProcessItem: Codable, Equatable, Identifiable {
     var pid: Int
     var name: String

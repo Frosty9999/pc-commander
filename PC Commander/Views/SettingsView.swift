@@ -9,6 +9,9 @@ struct SettingsView: View {
     @Environment(AppState.self) private var app
     @State private var editing = false
     @State private var copiedToken = false
+    @State private var shortcutEditor: ShortcutEditor?
+    @State private var pendingRemoval: ShortcutRemoval?
+    @State private var shortcutError: String?
 
     var body: some View {
         NavigationStack {
@@ -17,6 +20,7 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         connectionCard
+                        shortcutsCard
                         agentHelpCard
                         if let info = app.serverInfo {
                             serverCard(info)
@@ -40,8 +44,34 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .task(id: app.isReachable) {
+                await loadShortcuts()
+            }
             .sheet(isPresented: $editing) {
                 EditConnectionView()
+            }
+            .sheet(item: $shortcutEditor) { editor in
+                ShortcutEditorView(editor: editor)
+            }
+            .confirmationDialog(
+                pendingRemoval.map { "Remove \($0.name)?" } ?? "",
+                isPresented: Binding(
+                    get: { pendingRemoval != nil },
+                    set: { if !$0 { pendingRemoval = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let item = pendingRemoval {
+                    Button("Remove", role: .destructive) {
+                        pendingRemoval = nil
+                        Task { await removeShortcut(item) }
+                    }
+                    Button("Cancel", role: .cancel) { pendingRemoval = nil }
+                }
+            } message: {
+                if let item = pendingRemoval {
+                    Text("The button disappears from Controls. The app or command on the PC is not changed.")
+                }
             }
         }
     }
@@ -82,6 +112,124 @@ struct SettingsView: View {
                 }
                 .font(.subheadline)
             }
+        }
+    }
+
+    // MARK: - Launch buttons
+
+    private var shortcutsCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    SectionLabel("Launch buttons")
+                    Spacer()
+                    Menu {
+                        Button {
+                            shortcutEditor = ShortcutEditor(mode: .add(kind: "app"))
+                        } label: {
+                            Label("Add app", systemImage: "app.badge")
+                        }
+                        Button {
+                            shortcutEditor = ShortcutEditor(mode: .add(kind: "command"))
+                        } label: {
+                            Label("Add command", systemImage: "terminal")
+                        }
+                    } label: {
+                        Label("Add", systemImage: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.cyan)
+                    }
+                    .disabled(!app.isReachable)
+                }
+
+                if app.shortcuts.apps.isEmpty && app.shortcuts.commands.isEmpty {
+                    Text("No launch buttons yet. Add an app or a command and it appears on the Controls tab.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.dimText)
+                }
+
+                if !app.shortcuts.apps.isEmpty {
+                    Text("Apps")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.dimText)
+                    ForEach(app.shortcuts.apps) { item in
+                        shortcutRow(item, kind: "app", icon: "app.badge", color: Theme.cyan)
+                    }
+                }
+
+                if !app.shortcuts.commands.isEmpty {
+                    Text("Commands")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.dimText)
+                    ForEach(app.shortcuts.commands) { item in
+                        shortcutRow(item, kind: "command", icon: "terminal.fill", color: Theme.green)
+                    }
+                }
+
+                if let shortcutError {
+                    Text(shortcutError)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
+                }
+            }
+        }
+    }
+
+    private func shortcutRow(_ item: ShortcutItem, kind: String, icon: String, color: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name)
+                    .font(.subheadline.weight(.semibold))
+                Text(item.target)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(Theme.dimText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            Button {
+                shortcutEditor = ShortcutEditor(mode: .rename(kind: kind, oldName: item.name))
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.cyan)
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Rename \(item.name)")
+            Button {
+                pendingRemoval = ShortcutRemoval(kind: kind, name: item.name)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.red)
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(item.name)")
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func loadShortcuts() async {
+        guard app.isReachable else { return }
+        do {
+            try await app.fetchShortcuts()
+            shortcutError = nil
+        } catch {
+            shortcutError = error.localizedDescription
+        }
+    }
+
+    private func removeShortcut(_ item: ShortcutRemoval) async {
+        do {
+            try await app.updateShortcut(["op": "remove", "kind": item.kind, "name": item.name])
+            shortcutError = nil
+        } catch {
+            shortcutError = error.localizedDescription
         }
     }
 
@@ -128,6 +276,140 @@ struct SettingsView: View {
                 .font(mono ? .subheadline.monospaced() : .subheadline)
         }
         .font(.subheadline)
+    }
+}
+
+/// A launch app or command being added or renamed.
+private struct ShortcutEditor: Identifiable {
+    enum Mode {
+        case add(kind: String)
+        case rename(kind: String, oldName: String)
+    }
+
+    let id = UUID()
+    let mode: Mode
+}
+
+private struct ShortcutRemoval: Identifiable {
+    let kind: String
+    let name: String
+
+    var id: String { kind + ":" + name }
+}
+
+/// Add a launch app/command or rename an existing one.
+private struct ShortcutEditorView: View {
+    @Environment(AppState.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let editor: ShortcutEditor
+
+    @State private var kind = "app"
+    @State private var name = ""
+    @State private var target = ""
+    @State private var saving = false
+    @State private var errorMessage: String?
+
+    private var isRename: Bool {
+        if case .rename = editor.mode { return true }
+        return false
+    }
+
+    private var canSave: Bool {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty { return false }
+        if isRename { return true }
+        return !target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background.ignoresSafeArea()
+                Form {
+                    if !isRename {
+                        Section("Type") {
+                            Picker("Type", selection: $kind) {
+                                Text("App").tag("app")
+                                Text("Command").tag("command")
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                    }
+                    Section(isRename ? "New name" : "Name") {
+                        TextField("Shown on the Controls tab", text: $name)
+                            .autocorrectionDisabled()
+                    }
+                    if !isRename {
+                        Section(kind == "app" ? "App path" : "Command line") {
+                            TextField(
+                                kind == "app" ? "C:\\Program Files\\App\\app.exe" : "ipconfig /flushdns",
+                                text: $target
+                            )
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        }
+                    }
+                    if let errorMessage {
+                        Section {
+                            Text(errorMessage)
+                                .foregroundStyle(Theme.red)
+                        }
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle(isRename ? "Rename" : "Add launch button")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Saving…" : "Save") {
+                        Task { await save() }
+                    }
+                    .disabled(saving || !canSave)
+                    .foregroundStyle(Theme.cyan)
+                }
+            }
+            .onAppear {
+                switch editor.mode {
+                case .add(let k):
+                    kind = k
+                case .rename(_, let oldName):
+                    name = oldName
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func save() async {
+        saving = true
+        errorMessage = nil
+        defer { saving = false }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            switch editor.mode {
+            case .add:
+                try await app.updateShortcut([
+                    "op": "add",
+                    "kind": kind,
+                    "name": trimmedName,
+                    "target": target.trimmingCharacters(in: .whitespacesAndNewlines),
+                ])
+            case .rename(let k, let oldName):
+                try await app.updateShortcut([
+                    "op": "rename",
+                    "kind": k,
+                    "old_name": oldName,
+                    "new_name": trimmedName,
+                ])
+            }
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }
 

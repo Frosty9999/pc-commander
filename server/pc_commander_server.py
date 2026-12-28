@@ -1077,6 +1077,82 @@ def _describe_delay(seconds):
 
 
 # --------------------------------------------------------------------------
+# Shortcuts (launch apps & whitelisted commands)
+# --------------------------------------------------------------------------
+
+_config_lock = threading.Lock()
+
+
+def _shortcut_key(kind):
+    kind = (kind or "").strip().lower()
+    if kind not in ("app", "command"):
+        raise RuntimeError("kind must be 'app' or 'command'")
+    return "apps" if kind == "app" else "commands"
+
+
+def _clean_shortcut_name(name):
+    name = (name or "").strip()
+    if not name:
+        raise RuntimeError("a name is required")
+    if len(name) > 64:
+        raise RuntimeError("the name is too long (max 64 characters)")
+    if ":" in name or any(ch in name for ch in "\r\n\t"):
+        raise RuntimeError("the name can't contain ':' or line breaks")
+    return name
+
+
+def _save_config():
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(CFG, f, indent=2)
+
+
+def shortcuts_snapshot():
+    with _config_lock:
+        apps = [{"name": n, "target": p} for n, p in sorted((CFG.get("apps") or {}).items())]
+        commands = [{"name": n, "target": c} for n, c in sorted((CFG.get("commands") or {}).items())]
+    return {"apps": apps, "commands": commands}
+
+
+def update_shortcut(data):
+    key = _shortcut_key(data.get("kind"))
+    op = (data.get("op") or "").strip().lower()
+    with _config_lock:
+        items = CFG.setdefault(key, {})
+        if op == "add":
+            name = _clean_shortcut_name(data.get("name"))
+            target = (data.get("target") or "").strip()
+            if not target:
+                raise RuntimeError("a target is required")
+            if name in items:
+                raise RuntimeError(f"'{name}' already exists")
+            items[name] = target
+            _save_config()
+            message = f"added {name}"
+        elif op == "rename":
+            old_name = _clean_shortcut_name(data.get("old_name"))
+            new_name = _clean_shortcut_name(data.get("new_name"))
+            if old_name not in items:
+                raise RuntimeError(f"'{old_name}' was not found")
+            if new_name != old_name and new_name in items:
+                raise RuntimeError(f"'{new_name}' already exists")
+            CFG[key] = {
+                (new_name if k == old_name else k): v for k, v in items.items()
+            }
+            _save_config()
+            message = f"renamed {old_name} to {new_name}"
+        elif op == "remove":
+            name = _clean_shortcut_name(data.get("name"))
+            if name not in items:
+                raise RuntimeError(f"'{name}' was not found")
+            del items[name]
+            _save_config()
+            message = f"removed {name}"
+        else:
+            raise RuntimeError(f"unknown shortcut operation '{op}'")
+    return message
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
@@ -1166,6 +1242,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, {"error": str(e)})
         elif self.path == "/api/timer":
             self._send(200, TIMER.status())
+        elif self.path == "/api/shortcuts":
+            self._send(200, shortcuts_snapshot())
         elif self.path == "/api/config":
             # Only what the phone needs to render the UI.
             self._send(200, {
@@ -1208,6 +1286,11 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/timer/cancel":
                 status = TIMER.cancel()
                 self._send(200, {"ok": True, "message": "timer cancelled", "timer": status})
+            elif self.path == "/api/shortcuts":
+                message = update_shortcut(data)
+                payload = {"ok": True, "message": message}
+                payload.update(shortcuts_snapshot())
+                self._send(200, payload)
             else:
                 self._send(404, {"error": "not found"})
         except Exception as e:
