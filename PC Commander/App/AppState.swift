@@ -51,6 +51,7 @@ final class AppState {
     var screenshotError: String?
     var isLoadingScreenshot = false
     var mouseError: String?
+    var keyboardError: String?
 
     private var pollTask: Task<Void, Never>?
     private var client: PCClient? {
@@ -295,6 +296,36 @@ final class AppState {
             mouseError = nil
         } catch {
             mouseError = error.localizedDescription
+        }
+    }
+
+    // MARK: - Keyboard
+
+    @discardableResult
+    func typeText(_ text: String) async -> Bool {
+        guard let client else { return false }
+        do {
+            try await client.keyboard(["command": "text", "text": text])
+            keyboardError = nil
+            return true
+        } catch {
+            keyboardError = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func pressKey(_ key: String, modifiers: [String] = []) async -> Bool {
+        guard let client else { return false }
+        var payload: [String: Any] = ["command": "key", "key": key]
+        if !modifiers.isEmpty { payload["modifiers"] = modifiers }
+        do {
+            try await client.keyboard(payload)
+            keyboardError = nil
+            return true
+        } catch {
+            keyboardError = error.localizedDescription
+            return false
         }
     }
 

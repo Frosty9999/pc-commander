@@ -99,7 +99,7 @@ the latest stable Xcode, wraps the `.app` in a `Payload/` folder, zips it into
 | **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. When the PC is offline it shows a **Wake PC** button (Wake-on-LAN magic packet) and a setup guide for enabling WoL in Windows. |
 | **Downloads** | Active transfers: files still growing in watched folders (`.crdownload`, `.part`, `.tmp`, `.download`, or modified in the last 3 minutes, with speed from size deltas) and qBittorrent torrents (progress bar, size, speed, ETA). |
 | **Processes** | Top processes by memory and CPU (up to 15 of each, merged), sorted by memory or CPU, refreshed every 2.5 s. Each row has an **End** button that asks for confirmation before terminating that PID. |
-| **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); **Touchpad** (drag to move the cursor, tap to left-click, two-finger tap to right-click, two-finger drag to scroll, plus explicit Left/Right click buttons); **Capture screenshot** to view the PC's display in the app; launch buttons for whitelisted apps; buttons for whitelisted commands. |
+| **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); **Touchpad** (drag to move the cursor, tap to left-click, two-finger tap to right-click, two-finger drag to scroll, plus explicit Left/Right click buttons); **Keyboard** (a text field to type on the PC plus a key bar with Enter, Esc, Tab, Backspace, arrows and Ctrl+C/V/A); **Capture screenshot** to view the PC's display in the app; launch buttons for whitelisted apps; buttons for whitelisted commands. |
 | **Settings** | Address (editable), masked token with copy button, connection status, instructions to run the agent, and the PC's allowed apps and commands. |
 
 First-run screen is a connect form explaining the agent and Tailscale.
@@ -132,6 +132,7 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | POST | `/api/action` | Body `{ "action": "..." }` → `{ ok, message }` or `{ ok: false, error }` (HTTP 400) |
 | POST | `/api/processes/kill` | Body `{ "pid": 1234, "name": "chrome.exe" }` → ends that one process. The name must still match the PID, and the agent refuses to end itself |
 | POST | `/api/mouse` | Body `{ "command": "move", "dx": 12, "dy": -4 }`, `{ "command": "click", "button": "left" \| "right" }` or `{ "command": "scroll", "dy": 3 }` (wheel notches, positive = up) → moves the cursor, clicks or scrolls on Windows |
+| POST | `/api/keyboard` | Body `{ "command": "text", "text": "hello" }` types Unicode text into the focused window (max 2000 chars; newline = Enter, tab = Tab), or `{ "command": "key", "key": "c", "modifiers": ["ctrl"] }` presses a key / shortcut. Keys: enter, esc, tab, backspace, delete, up, down, left, right, home, end, space, or a letter/digit. Modifiers: ctrl, alt, shift, win |
 
 Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `mute`,
 `lock`, `sleep`, `shutdown`, `restart`, `cancel_power`, `launch:<app name>`,
@@ -189,10 +190,11 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
     cached snapshot in the shared App Group.
 12. Added the Touchpad: a Controls panel that sends relative cursor movement, clicks and
     two-finger scroll to a new `/api/mouse` endpoint on the agent.
+13. Added keyboard control: a text field and key bar in Controls that type text and
+    press keys/shortcuts through a new `/api/keyboard` endpoint (Windows `SendInput`).
 
 ## Next up (roadmap)
 
-- Control the PC keyboard from the phone.
 - Browse and download files from the PC.
 - Add a sleep timer.
 - Manage launch buttons from the app.

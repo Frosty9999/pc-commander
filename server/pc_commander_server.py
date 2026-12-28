@@ -757,6 +757,157 @@ def run_mouse_command(data):
 
 
 # --------------------------------------------------------------------------
+# Keyboard
+# --------------------------------------------------------------------------
+
+KEYEVENTF_UNICODE = 0x0004
+INPUT_KEYBOARD = 1
+
+VK_SPECIAL = {
+    "enter": 0x0D, "return": 0x0D,
+    "esc": 0x1B, "escape": 0x1B,
+    "tab": 0x09,
+    "backspace": 0x08,
+    "delete": 0x2E, "del": 0x2E,
+    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+    "home": 0x24, "end": 0x23, "space": 0x20,
+}
+VK_MODIFIERS = {
+    "ctrl": 0x11, "control": 0x11,
+    "alt": 0x12,
+    "shift": 0x10,
+    "win": 0x5B,
+}
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", ctypes.c_ushort),
+        ("wScan", ctypes.c_ushort),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ctypes.c_void_p),
+    ]
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.c_long),
+        ("dy", ctypes.c_long),
+        ("mouseData", ctypes.c_uint32),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ctypes.c_void_p),
+    ]
+
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint32), ("u", _INPUT_UNION)]
+
+
+_keyboard_lock = threading.Lock()
+
+
+def _key_input(vk=0, scan=0, flags=0):
+    inp = _INPUT()
+    inp.type = INPUT_KEYBOARD
+    inp.u.ki.wVk = vk
+    inp.u.ki.wScan = scan
+    inp.u.ki.dwFlags = flags
+    return inp
+
+
+def _send_inputs(inputs):
+    if not inputs:
+        return
+    arr = (_INPUT * len(inputs))(*inputs)
+    ctypes.windll.user32.SendInput(len(inputs), arr, ctypes.sizeof(_INPUT))
+
+
+def type_text(text):
+    """Types text into the focused window using Unicode key events."""
+    if not IS_WINDOWS:
+        raise RuntimeError("keyboard control is only implemented on Windows")
+    if not isinstance(text, str) or text == "":
+        return "nothing to type"
+    if len(text) > 2000:
+        raise RuntimeError("text is too long (max 2000 characters)")
+
+    raw = text.encode("utf-16-le")
+    units = [raw[i] | (raw[i + 1] << 8) for i in range(0, len(raw), 2)]
+
+    inputs = []
+    for unit in units:
+        if unit == 0x0A:  # newline -> Enter
+            inputs.append(_key_input(vk=0x0D))
+            inputs.append(_key_input(vk=0x0D, flags=KEYEVENTF_KEYUP))
+        elif unit == 0x09:  # tab
+            inputs.append(_key_input(vk=0x09))
+            inputs.append(_key_input(vk=0x09, flags=KEYEVENTF_KEYUP))
+        elif unit == 0x0D:  # ignore carriage return
+            continue
+        else:
+            inputs.append(_key_input(scan=unit, flags=KEYEVENTF_UNICODE))
+            inputs.append(_key_input(scan=unit, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+
+    with _keyboard_lock:
+        for i in range(0, len(inputs), 64):
+            _send_inputs(inputs[i:i + 64])
+            time.sleep(0.005)
+    return f"typed {len(text)} characters"
+
+
+def _vk_for(key):
+    k = (key or "").strip().lower()
+    if k in VK_SPECIAL:
+        return VK_SPECIAL[k]
+    if len(k) == 1 and k.isalnum():
+        return ord(k.upper())
+    raise RuntimeError(f"unknown key '{key}'")
+
+
+def press_key(key, modifiers=None):
+    """Presses one key, optionally holding modifiers such as ctrl/alt/shift."""
+    if not IS_WINDOWS:
+        raise RuntimeError("keyboard control is only implemented on Windows")
+    vk = _vk_for(key)
+
+    mods = []
+    for name in modifiers or []:
+        name = str(name).lower()
+        if name not in VK_MODIFIERS:
+            raise RuntimeError(f"unknown modifier '{name}'")
+        mods.append(VK_MODIFIERS[name])
+
+    with _keyboard_lock:
+        for m in mods:
+            ctypes.windll.user32.keybd_event(m, 0, 0, 0)
+            time.sleep(0.01)
+        ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+        time.sleep(0.02)
+        ctypes.windll.user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+        for m in reversed(mods):
+            time.sleep(0.01)
+            ctypes.windll.user32.keybd_event(m, 0, KEYEVENTF_KEYUP, 0)
+
+    label = "+".join(list(modifiers or []) + [key])
+    return f"pressed {label}"
+
+
+def run_keyboard_command(data):
+    command = data.get("command", "")
+    if command == "text":
+        return type_text(data.get("text", ""))
+    if command == "key":
+        return press_key(data.get("key", ""), data.get("modifiers"))
+    raise RuntimeError(f"unknown keyboard command '{command}'")
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
@@ -840,6 +991,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True, "message": message})
             elif self.path == "/api/mouse":
                 message = run_mouse_command(data)
+                self._send(200, {"ok": True, "message": message})
+            elif self.path == "/api/keyboard":
+                message = run_keyboard_command(data)
                 self._send(200, {"ok": True, "message": message})
             else:
                 self._send(404, {"error": "not found"})

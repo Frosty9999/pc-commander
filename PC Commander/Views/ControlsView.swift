@@ -10,6 +10,8 @@ struct ControlsView: View {
     @State private var pendingConfirmation: PowerAction?
     @State private var showScreenshot = false
     @State private var showTouchpad = false
+    @State private var keyText = ""
+    @FocusState private var keyFieldFocused: Bool
 
     private struct PowerAction: Identifiable {
         let id: String
@@ -209,8 +211,91 @@ struct ControlsView: View {
                     .foregroundStyle(Theme.cyan)
                 }
                 .buttonStyle(.plain)
+
+                Divider().overlay(Theme.cardStroke)
+
+                SectionLabel("Keyboard")
+
+                HStack(spacing: 8) {
+                    TextField("Type on the PC…", text: $keyText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($keyFieldFocused)
+                        .submitLabel(.send)
+                        .onSubmit { sendTypedText() }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color.white.opacity(0.06))
+                        )
+                    Button {
+                        sendTypedText()
+                    } label: {
+                        Image(systemName: "paperplane.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(Theme.cyan.opacity(0.18)))
+                            .foregroundStyle(Theme.cyan)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(keyText.isEmpty)
+                    .accessibilityLabel("Send text")
+                }
+
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                    keyButton("Esc") { sendKey("esc") }
+                    keyButton("Tab") { sendKey("tab") }
+                    keyButton("⌫") { sendKey("backspace") }
+                    keyButton("Enter") { sendKey("enter") }
+                    keyButton("←") { sendKey("left") }
+                    keyButton("↑") { sendKey("up") }
+                    keyButton("↓") { sendKey("down") }
+                    keyButton("→") { sendKey("right") }
+                }
+
+                HStack(spacing: 8) {
+                    keyButton("Ctrl+C") { sendKey("c", ["ctrl"]) }
+                    keyButton("Ctrl+V") { sendKey("v", ["ctrl"]) }
+                    keyButton("Ctrl+A") { sendKey("a", ["ctrl"]) }
+                }
+
+                if let error = app.keyboardError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
+                }
             }
         }
+    }
+
+    private func keyButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                )
+                .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sendTypedText() {
+        let text = keyText
+        guard !text.isEmpty else { return }
+        Task {
+            if await app.typeText(text) {
+                keyText = ""
+            }
+        }
+    }
+
+    private func sendKey(_ key: String, _ modifiers: [String] = []) {
+        Task { await app.pressKey(key, modifiers: modifiers) }
     }
 
     // MARK: - Display

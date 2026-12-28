@@ -112,6 +112,14 @@ struct PCClient {
         if !decoded.ok { throw PCError.server(decoded.error ?? "Mouse command failed.") }
     }
 
+    /// Sends a keyboard command: type text or press a key / shortcut.
+    func keyboard(_ payload: [String: Any]) async throws {
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let data = try await request("/api/keyboard", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Keyboard command failed.") }
+    }
+
     func action(_ name: String) async throws -> String {
         let body = try JSONSerialization.data(withJSONObject: ["action": name])
         let data = try await request("/api/action", method: "POST", body: body)
