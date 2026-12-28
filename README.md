@@ -111,6 +111,11 @@ when nothing is downloading or the app disconnects. The app keeps polling for th
 background time iOS grants after it is sent to the background so the activity stays
 current while connected.
 
+A home screen widget (small and medium) shows the paired PC's CPU %, memory usage and
+an Online/Offline badge. The app writes the latest snapshot and connection details into
+the shared App Group, the widget refreshes its timeline every 15 minutes by calling
+`/api/status` directly, and the app reloads the widget whenever connectivity changes.
+
 ## Agent HTTP API
 
 All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
@@ -178,10 +183,12 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
    in the Dynamic Island and on the Lock Screen, fed by the app's polling.
 10. Added PC screenshots: `GET /api/screenshot` captures the primary display on the PC,
     and Controls has a Capture screenshot button that shows it in the app.
+11. Added a home screen widget: small and medium layouts with CPU, memory and
+    Online/Offline status, fed by `/api/status` on a 15-minute timeline and the app's
+    cached snapshot in the shared App Group.
 
 ## Next up (roadmap)
 
-- A home screen widget with live CPU/memory/status.
 - Multiple PCs (saved connections with a picker).
 
 ## Known gaps

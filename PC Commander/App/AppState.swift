@@ -6,6 +6,7 @@
 import Foundation
 import Observation
 import UIKit
+import WidgetKit
 
 /// Holds the connection, polls the PC, and keeps a short history for the charts.
 @MainActor
@@ -17,10 +18,16 @@ final class AppState {
     private let macKey = "pc.commander.mac"
 
     var address: String {
-        didSet { defaults.set(address, forKey: addressKey) }
+        didSet {
+            defaults.set(address, forKey: addressKey)
+            syncWidgetConnection()
+        }
     }
     var token: String {
-        didSet { defaults.set(token, forKey: tokenKey) }
+        didSet {
+            defaults.set(token, forKey: tokenKey)
+            syncWidgetConnection()
+        }
     }
     /// The PC's MAC address, learned from the agent config and kept so the phone
     /// can send a Wake-on-LAN packet while the PC is offline.
@@ -64,6 +71,30 @@ final class AppState {
         address = defaults.string(forKey: "pc.command.er.address") ?? ""
         token = defaults.string(forKey: "pc.commander.token") ?? ""
         wakeMac = defaults.string(forKey: "pc.commander.mac") ?? ""
+        syncWidgetConnection()
+    }
+
+    // MARK: - Widget sharing
+
+    private let widgetDefaults = UserDefaults(suiteName: "group.com.organizationName.PC-Commander.shared")
+    private var lastWidgetOnline: Bool?
+
+    private func syncWidgetConnection() {
+        widgetDefaults?.set(PCClient.makeBaseURL(from: address)?.absoluteString ?? "", forKey: "pc.widget.baseURL")
+        widgetDefaults?.set(token, forKey: "pc.widget.token")
+    }
+
+    private func syncWidgetSnapshot(_ snapshot: ServerSnapshot?, online: Bool) {
+        if let snapshot, let data = try? JSONEncoder().encode(snapshot) {
+            widgetDefaults?.set(data, forKey: "pc.widget.snapshot")
+            widgetDefaults?.set(snapshot.host, forKey: "pc.widget.host")
+        }
+        widgetDefaults?.set(online, forKey: "pc.widget.online")
+        widgetDefaults?.set(Date(), forKey: "pc.widget.updated")
+        if lastWidgetOnline != online {
+            lastWidgetOnline = online
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     // MARK: - Lifecycle
@@ -116,6 +147,9 @@ final class AppState {
         lastError = nil
         DownloadLiveActivity.endAll()
         endBackgroundWork()
+        widgetDefaults?.removeObject(forKey: "pc.widget.snapshot")
+        widgetDefaults?.removeObject(forKey: "pc.widget.host")
+        syncWidgetSnapshot(nil, online: false)
     }
 
     // MARK: - Background execution
@@ -161,9 +195,11 @@ final class AppState {
                 DownloadLiveActivity.sync(downloads: downloads.items, host: snapshot.host)
             }
             if serverInfo == nil { refreshConfig() }
+            syncWidgetSnapshot(snapshot, online: true)
         } catch {
             isReachable = false
             lastError = error.localizedDescription
+            syncWidgetSnapshot(nil, online: false)
         }
     }
 
