@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -445,10 +446,176 @@ struct PCStatsWidgetView: View {
     }
 }
 
+// MARK: - Control Center controls
+
+enum PCControlDefaults {
+    static let suite = "group.com.organizationName.PC-Commander.shared"
+    static let baseURLKey = "pc.widget.baseURL"
+    static let tokenKey = "pc.widget.token"
+    static let awakeKey = "pc.widget.awake"
+    static let lockKind = "PCCommanderLockControl"
+    static let keepAwakeKind = "PCCommanderKeepAwakeControl"
+}
+
+enum PCControlError: Error, CustomLocalizedStringResourceConvertible {
+    case notPaired
+    case unreachable
+    case server(String)
+
+    var localizedStringResource: LocalizedStringResource {
+        switch self {
+        case .notPaired:
+            return "Open PC Commander and pair your PC first."
+        case .unreachable:
+            return "Can't reach the PC. Check that it is on and the agent is running."
+        case .server(let message):
+            return LocalizedStringResource(stringLiteral: message)
+        }
+    }
+}
+
+enum PCControlClient {
+    private static var defaults: UserDefaults? {
+        UserDefaults(suiteName: PCControlDefaults.suite)
+    }
+
+    static var cachedAwake: Bool {
+        defaults?.bool(forKey: PCControlDefaults.awakeKey) ?? false
+    }
+
+    static func storeAwake(_ on: Bool) {
+        defaults?.set(on, forKey: PCControlDefaults.awakeKey)
+    }
+
+    static func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> Data {
+        guard let base = defaults?.string(forKey: PCControlDefaults.baseURLKey), !base.isEmpty,
+              let url = URL(string: base),
+              let token = defaults?.string(forKey: PCControlDefaults.tokenKey), !token.isEmpty else {
+            throw PCControlError.notPaired
+        }
+        var request = URLRequest(url: url.appendingPathComponent(path))
+        request.httpMethod = method
+        request.timeoutInterval = 8
+        request.setValue(token, forHTTPHeaderField: "X-PC-Token")
+        if let body {
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw PCControlError.unreachable
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw PCControlError.unreachable
+        }
+        if http.statusCode == 401 {
+            throw PCControlError.server("The PC rejected the pairing token.")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            if let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let message = object["error"] as? String {
+                throw PCControlError.server(message)
+            }
+            throw PCControlError.server("The PC returned status \(http.statusCode).")
+        }
+        return data
+    }
+
+    static func lockPC() async throws {
+        _ = try await request("/api/action", method: "POST", body: ["action": "lock"])
+    }
+
+    static func isKeepAwakeOn() async throws -> Bool {
+        struct AwakeStatus: Codable {
+            var active: Bool
+        }
+        let data = try await request("/api/awake")
+        let status = try JSONDecoder().decode(AwakeStatus.self, from: data)
+        storeAwake(status.active)
+        return status.active
+    }
+
+    static func setKeepAwake(_ on: Bool) async throws {
+        _ = try await request("/api/awake", method: "POST", body: ["on": on])
+        storeAwake(on)
+    }
+}
+
+struct LockPCControlIntent: AppIntent {
+    static let title: LocalizedStringResource = "Lock PC"
+    static let description = IntentDescription("Locks the screen of the paired PC.")
+
+    func perform() async throws -> some IntentResult {
+        try await PCControlClient.lockPC()
+        return .result()
+    }
+}
+
+struct SetKeepAwakeControlIntent: SetValueIntent {
+    static let title: LocalizedStringResource = "Keep PC Awake"
+
+    @Parameter(title: "On")
+    var value: Bool
+
+    func perform() async throws -> some IntentResult {
+        try await PCControlClient.setKeepAwake(value)
+        return .result()
+    }
+}
+
+struct KeepAwakeControlValueProvider: ControlValueProvider {
+    var previewValue: Bool { false }
+
+    func currentValue() async throws -> Bool {
+        do {
+            return try await PCControlClient.isKeepAwakeOn()
+        } catch {
+            return PCControlClient.cachedAwake
+        }
+    }
+}
+
+struct LockPCControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: PCControlDefaults.lockKind) {
+            ControlWidgetButton(action: LockPCControlIntent()) {
+                Label("Lock PC", systemImage: "lock.fill")
+            }
+        }
+        .displayName("Lock PC")
+        .description("Locks the screen of your paired PC.")
+    }
+}
+
+struct KeepAwakeControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(
+            kind: PCControlDefaults.keepAwakeKind,
+            provider: KeepAwakeControlValueProvider()
+        ) { isOn in
+            ControlWidgetToggle(
+                "Keep Awake",
+                isOn: isOn,
+                action: SetKeepAwakeControlIntent()
+            ) { on in
+                Label(on ? "On" : "Off", systemImage: on ? "cup.and.saucer.fill" : "cup.and.saucer")
+            }
+            .tint(LiveColors.green)
+        }
+        .displayName("Keep PC Awake")
+        .description("Stops your paired PC from sleeping.")
+    }
+}
+
 @main
 struct PCLiveActivityBundle: WidgetBundle {
     var body: some Widget {
         DownloadLiveActivityWidget()
         PCStatsWidget()
+        LockPCControl()
+        KeepAwakeControl()
     }
 }

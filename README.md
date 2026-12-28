@@ -96,11 +96,11 @@ the latest stable Xcode, wraps the `.app` in a `Payload/` folder, zips it into
 
 | Tab | Content |
 |---|---|
-| **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. When the PC is offline it shows a **Wake PC** button (Wake-on-LAN magic packet) and a setup guide for enabling WoL in Windows. The folder button in the top-right opens the **Files** browser: list folders under the configured roots, open subfolders, preview images, and save files to the phone. |
-| **Downloads** | Active transfers: files still growing in watched folders (`.crdownload`, `.part`, `.tmp`, `.download`, or modified in the last 3 minutes, with speed from size deltas) and qBittorrent torrents (progress bar, size, speed, ETA). |
+| **Home** | Online status and host name; CPU % with 60-sample sparkline; memory % with sparkline and used/total; a GPU card with load and VRAM when the PC has an NVIDIA GPU (absent otherwise); storage per disk; network download/upload rates; uptime and battery. Polls every 1.5 s while reachable, backs off to 4 s when offline. Pull to refresh. When the PC is offline it shows a **Wake PC** button (Wake-on-LAN magic packet) and a setup guide for enabling WoL in Windows. The folder button in the top-right opens the **Files** browser: list folders under the configured roots, open subfolders, preview images, text files, PDFs (page by page) and play audio and video files (streaming player with play/pause and a scrubber) in the app, save files to the phone, upload a photo or file from the phone into the folder being viewed (the Upload menu also has **New folder** for creating a folder there), rename, delete or move an item (long-press a row; Move opens a folder picker), and search for files and folders by name across the roots. The clock button opens the **Activity** log: recent actions taken from the phone with their time and whether they succeeded. While keep-awake is active, an **Awake** badge shows next to the host. |
+| **Downloads** | Active transfers: files still growing in watched folders (`.crdownload`, `.part`, `.tmp`, `.download`, or modified in the last 3 minutes, with speed from size deltas) and qBittorrent torrents (progress bar, size, speed, ETA). Each torrent row has a **Pause** or **Resume** button that acts on its hash and refreshes the list to show the new state. |
 | **Processes** | Top processes by memory and CPU (up to 15 of each, merged), sorted by memory or CPU, refreshed every 2.5 s. Each row has an **End** button that asks for confirmation before terminating that PID. |
-| **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); **Sleep timer** (sleep or shut down after 15 min, 30 min, 1 hour or 2 hours, with a live countdown and Cancel); **Touchpad** (drag to move the cursor, tap to left-click, two-finger tap to right-click, two-finger drag to scroll, plus explicit Left/Right click buttons); **Keyboard** (a text field to type on the PC plus a key bar with Enter, Esc, Tab, Backspace, arrows and Ctrl+C/V/A); **Capture screenshot** to view the PC's display in the app; launch buttons for whitelisted apps; buttons for whitelisted commands. |
-| **Settings** | Address (editable), masked token with copy button, connection status, **Launch buttons** manager (add, rename and remove whitelisted apps and commands; saved to the PC's `config.json`), instructions to run the agent, and the PC's allowed apps and commands. |
+| **Controls** | Media and volume keys (play/pause, prev, next, volume −/+, mute); a **Volume** card with a 0–100 % slider for the PC's master output that starts at the PC's current level, and a **Brightness** card with a 0–100 % slider for the built-in display (or a note when the PC has no adjustable display); lock, sleep, restart and shut down (restart/shutdown ask for confirmation); **Empty Recycle Bin** (confirm first, then reports how many items were removed or that the bin was already empty); **Sleep timer** (sleep or shut down after 15 min, 30 min, 1 hour or 2 hours, with a live countdown and Cancel); **Keep awake** (a toggle that stops the PC from sleeping until it is switched off or the agent stops); **Touchpad** (drag to move the cursor, tap to left-click, two-finger tap to right-click, two-finger drag to scroll, plus explicit Left/Right click buttons); **Keyboard** (a text field to type on the PC plus a key bar with Enter, Esc, Tab, Backspace, arrows and Ctrl+C/V/A); **Clipboard** (send text from the phone to the PC's clipboard, fetch what is on the PC's clipboard to copy on the phone, and a **Recent** list of the last clipboard texts the agent remembers, each with Copy and To PC buttons); **Capture screenshot** to view the PC's display in the app, and **Live screen** to watch the desktop refresh every second while the screen is open, where a tap clicks at that spot on the PC's screen and a drag moves the cursor across it — when the PC has more than one monitor, a Display picker above the buttons chooses which display both capture, and pointer taps land on that display; launch buttons for whitelisted apps; buttons for whitelisted commands. |
+| **Settings** | Address (editable), masked token with copy button, connection status, an **Accent color** picker (Cyan, Blue, Violet, Pink, Orange, Green — applied immediately and remembered), **Launch buttons** manager (add, rename and remove whitelisted apps and commands; saved to the PC's `config.json`), a **Startup apps** screen listing what Windows starts at login with Disable/Enable buttons, instructions to run the agent, and the PC's allowed apps and commands. |
 
 First-run screen is a connect form explaining the agent and Tailscale.
 
@@ -116,6 +116,11 @@ an Online/Offline badge. The app writes the latest snapshot and connection detai
 the shared App Group, the widget refreshes its timeline every 15 minutes by calling
 `/api/status` directly, and the app reloads the widget whenever connectivity changes.
 
+Two Control Center controls work without opening the app: **Lock PC** (a button that sends
+the `lock` action) and **Keep Awake** (a toggle backed by `/api/awake`). Both read the
+pairing from the shared App Group, the toggle falls back to the last known state when the
+PC is unreachable, and a failed action shows a message saying the PC cannot be reached.
+
 ## Agent HTTP API
 
 All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
@@ -124,21 +129,43 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/api/ping` | `{ ok, host }` — reachability check, no auth |
-| GET | `/api/status` | Current snapshot: `host`, `os`, `uptime`, `cpu`, `cores`, `memory_used`, `memory_total`, `memory_percent`, `disks[]`, `network{rx_rate,tx_rate}`, `battery{percent,plugged}`, `time` |
+| GET | `/api/status` | Current snapshot: `host`, `os`, `uptime`, `cpu`, `cores`, `memory_used`, `memory_total`, `memory_percent`, `disks[]`, `network{rx_rate,tx_rate}`, `battery{percent,plugged}`, `gpu{name,percent,memory_used,memory_total}` (null without an NVIDIA GPU), `time` |
 | GET | `/api/downloads` | `{ items: [...], time }` — disk items have `name`, `size`, `rate`, `modified`, `source: "disk"`; torrents add `done`, `progress`, `eta`, `state`, `source: "qbittorrent"` |
-| GET | `/api/config` | `{ apps: [names], commands: [names], host, mac_address }` |
+| GET | `/api/config` | `{ apps: [names], commands: [names], host, mac_address, screen{width,height} }` |
 | GET | `/api/processes` | `{ processes: [{ pid, name, memory, cpu }], time }` — top 15 by memory merged with top 15 by CPU |
-| GET | `/api/screenshot` | JPEG image of the PC's primary display (not JSON) |
+| GET | `/api/screenshot?display=` | JPEG image of the chosen display (`display` is the 0-based index from `/api/displays`; default 0 = primary) (not JSON) |
+| GET | `/api/displays` | `{ displays: [{ index, name, x, y, width, height, primary }] }` — the PC's monitors with their virtual-desktop rectangles, primary first |
 | GET | `/api/files?path=` | `{ path, parent, roots, entries: [{ name, path, is_dir, size, modified }] }` — lists a folder inside `file_roots`; empty `path` = the default root. 403 when outside the roots |
-| GET | `/api/files/download?path=` | Raw bytes of a file inside `file_roots` with `Content-Disposition: attachment` |
+| GET | `/api/files/download?path=` | Raw bytes of a file inside `file_roots` with `Content-Disposition: attachment`. Streams in 64 KB chunks and honors a `Range` header (206 with `Content-Range`), so the in-app media player can stream and seek |
+| GET | `/api/files/preview?path=&max_bytes=` | `{ name, size, truncated, text }` — the start of a text file (default and max 256 KB; `truncated` when the file is longer; 400 when the file looks binary) |
+| POST | `/api/torrents/control` | Body `{ "hash": "<torrent hash>", "action": "pause" \| "resume" }` → pauses or resumes that one torrent through the qBittorrent WebUI API (tries both the `pause`/`resume` and 5.x `stop`/`start` endpoints) → `{ ok, message }` |
+| GET | `/api/files/search?q=&limit=` | `{ query, items: [{ name, path, folder, is_dir, size, modified }], truncated }` — files and folders whose name contains `q`, walked under `file_roots` (default 50 results, max 200; stops after 60,000 entries or 10 s with `truncated: true`) |
+| POST | `/api/files/upload?path=&name=` | Raw body bytes (not JSON) are written as `name` into the folder `path` inside `file_roots`; replaces a file of the same name, max 100 MB → `{ ok, message, name, path, size }` |
+| POST | `/api/files/rename` | Body `{ "path": "...", "name": "new name" }` → renames a file or folder inside `file_roots` (refuses an existing name and the roots themselves) → `{ ok, message, name, path }` |
+| POST | `/api/files/delete` | Body `{ "path": "..." }` → removes a file, or a folder and everything in it, inside `file_roots` (refuses the roots themselves) → `{ ok, message, name, path, is_dir }` |
+| POST | `/api/files/move` | Body `{ "path": "...", "destination": "<folder path>" }` → moves a file or folder into another folder inside `file_roots` (refuses an existing name, the roots themselves, moving into the same folder, and moving a folder inside itself) → `{ ok, message, name, path, folder }` |
+| POST | `/api/files/mkdir` | Body `{ "path": "<folder>", "name": "..." }` → creates a new folder inside `file_roots` (refuses an existing name) → `{ ok, message, name, path, folder }` |
 | GET | `/api/timer` | `{ active, action, remaining, total, ends_at }` — current sleep timer state and seconds left |
 | POST | `/api/timer` | Body `{ "action": "sleep" \| "shutdown", "delay_seconds": 900 }` → `{ ok, message, timer }`; schedules the action (1 s–24 h) |
 | POST | `/api/timer/cancel` | Cancels the timer → `{ ok, message, timer }` |
+| GET | `/api/awake` | `{ active, since }` — whether keep-awake is holding the PC out of sleep |
+| POST | `/api/awake` | Body `{ "on": true \| false }` → `{ ok, message, awake }`; keeps the PC awake via `SetThreadExecutionState` until switched off or the agent stops |
+| GET | `/api/clipboard` | `{ text }` — the text currently on the PC's clipboard (empty string when it holds no text) |
+| POST | `/api/clipboard` | Body `{ "text": "..." }` → `{ ok, message }`; puts text onto the PC's clipboard (max 100,000 characters) |
+| GET | `/api/clipboard/history?limit=` | `{ items: [{ id, text, time, source }] }` — recent clipboard texts remembered by the agent (last 20, newest first, duplicates moved to the top; `source` is `"sent"` or `"fetched"`) |
+| GET | `/api/volume` | `{ volume }` — the PC's master output volume, 0–100 (Windows CoreAudio, via a kept-alive helper) |
+| POST | `/api/volume` | Body `{ "volume": 0–100 }` → `{ ok, message, volume }`; sets the master output volume |
+| GET | `/api/brightness` | `{ available, brightness }` — the built-in display's brightness, 0–100; `available: false` when the PC has no adjustable display (e.g. a desktop monitor) |
+| POST | `/api/brightness` | Body `{ "brightness": 0–100 }` → `{ ok, message, brightness }`; sets the brightness (400 with a message when no adjustable display exists) |
+| GET | `/api/startup` | `{ items: [{ id, name, command, location, source, enabled }] }` — Windows startup entries from the HKCU/HKLM Run keys (including WOW6432Node) and the Startup folders, with their StartupApproved state |
+| POST | `/api/startup` | Body `{ "id": "...", "enabled": true \| false }` → `{ ok, message, enabled }`; sets the StartupApproved flag for that entry (machine-wide entries need the agent running as administrator) |
+| POST | `/api/recycle-bin/empty` | Empties the Windows Recycle Bin via the shell API → `{ ok, message, count, size }`; `count` is 0 with "already empty" when there was nothing to remove |
 | GET | `/api/shortcuts` | `{ apps: [{ name, target }], commands: [{ name, target }] }` — whitelisted launch buttons with their paths/lines |
+| GET | `/api/activity?limit=` | `{ items: [{ id, time, action, ok, detail }], time }` — recent actions taken from the phone, newest first (in memory, last 100; `limit` default 50, max 100) |
 | POST | `/api/shortcuts` | Body `{ "op": "add", "kind": "app" \| "command", "name": "...", "target": "..." }`, `{ "op": "rename", "kind": "...", "old_name": "...", "new_name": "..." }` or `{ "op": "remove", "kind": "...", "name": "..." }` → `{ ok, message, apps, commands }`; saved to `config.json` |
 | POST | `/api/action` | Body `{ "action": "..." }` → `{ ok, message }` or `{ ok: false, error }` (HTTP 400) |
 | POST | `/api/processes/kill` | Body `{ "pid": 1234, "name": "chrome.exe" }` → ends that one process. The name must still match the PID, and the agent refuses to end itself |
-| POST | `/api/mouse` | Body `{ "command": "move", "dx": 12, "dy": -4 }`, `{ "command": "click", "button": "left" \| "right" }` or `{ "command": "scroll", "dy": 3 }` (wheel notches, positive = up) → moves the cursor, clicks or scrolls on Windows |
+| POST | `/api/mouse` | Body `{ "command": "move", "dx": 12, "dy": -4 }`, `{ "command": "click", "button": "left" \| "right" }`, `{ "command": "scroll", "dy": 3 }` (wheel notches, positive = up) or `{ "command": "move_to", "x": 800, "y": 450, "click": true, "button": "left" }` (absolute screen pixels; `click` defaults to true) → moves the cursor, clicks or scrolls on Windows |
 | POST | `/api/keyboard` | Body `{ "command": "text", "text": "hello" }` types Unicode text into the focused window (max 2000 chars; newline = Enter, tab = Tab), or `{ "command": "key", "key": "c", "modifiers": ["ctrl"] }` presses a key / shortcut. Keys: enter, esc, tab, backspace, delete, up, down, left, right, home, end, space, or a letter/digit. Modifiers: ctrl, alt, shift, win |
 
 Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `mute`,
@@ -208,6 +235,85 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 16. Added launch-button management: Settings can add, rename and remove whitelisted apps
     and commands through `/api/shortcuts`, which the agent writes to `config.json`;
     Controls updates right away.
+17. Added the activity log: the agent records every POST action taken from the phone
+    (action name, time, success) in a bounded in-memory list — repeated identical actions
+    within 3 s collapse into one row — exposed at `GET /api/activity`, and the app shows
+    the list in an Activity screen opened from the Home toolbar, refreshed every 2 s.
+18. Added the live screen view: Controls opens a screen that fetches a fresh
+    `/api/screenshot` frame every second while it is open (and stops when closed), so the
+    desktop can be watched as it changes without capturing by hand.
+19. Added uploads: `POST /api/files/upload` writes the request body as a file into a
+    folder inside `file_roots` (atomic replace, name validated, 100 MB cap), and the Files
+    browser has an Upload button offering the photo library or the file picker; the folder
+    reloads after the upload so the new file appears right away.
+20. Added keep-awake: `GET`/`POST /api/awake` holds the PC out of sleep with
+    `SetThreadExecutionState` on a dedicated thread while the toggle is on (released when
+    switched off or the agent exits); Controls has the toggle and Home shows an Awake badge.
+21. Added clipboard sync: `GET`/`POST /api/clipboard` reads and writes the Windows
+    clipboard through the Win32 clipboard API; Controls has a card to send text to the PC
+    and to fetch what is on the PC's clipboard, with a Copy button for the phone.
+22. Added pointer control from the live screen: `/api/mouse` takes a `move_to` command
+    that moves the cursor to absolute screen pixels and optionally clicks, `/api/config`
+    reports the screen size, and the live view maps a tap to a click at that spot and a
+    drag to cursor movement across the screen.
+23. Added file search: `GET /api/files/search` walks `file_roots` for names containing the
+    query (result cap 200, entry and time caps), and the Files sheet has a search bar that
+    lists matches with their folder — a folder opens in place, a file opens or previews,
+    and a folder button opens the containing folder.
+24. Added rename and delete: `POST /api/files/rename` and `/api/files/delete` act inside
+    `file_roots` (roots themselves are protected, existing names refused), and a long-press
+    on a Files row offers Rename (with a name prompt) and Delete (with a confirmation that
+    the item is removed from the PC).
+25. Added Control Center controls in the widget extension: a Lock PC button and a Keep
+    Awake toggle that use the pairing saved in the shared App Group, with a Control Center
+    message when the PC cannot be reached; the app mirrors keep-awake state into the group
+    and reloads the toggle when it changes.
+26. Added torrent control: `POST /api/torrents/control` pauses or resumes one qBittorrent
+    torrent by hash (supporting the 4.x and 5.x endpoints); the Downloads list also
+    includes paused and unfinished torrents so a paused row stays and can be resumed, with
+    Pause/Resume buttons on each torrent row.
+27. Added in-app previews for text files and PDFs: `GET /api/files/preview` returns the
+    first 256 KB of a text file with a truncation flag, and the Files browser shows text in
+    a monospaced selectable viewer and PDFs in a paged PDFKit viewer with a page indicator,
+    falling back to the share sheet for other file types.
+28. Added the volume slider: `GET`/`POST /api/volume` read and set the Windows master
+    volume through CoreAudio (a single persistent PowerShell helper hosts the interop),
+    and Controls has a percentage slider that loads the PC's current level and sends
+    updates while dragging, throttled to avoid flooding the agent.
+29. Added the brightness slider: `GET`/`POST /api/brightness` read and set the built-in
+    display's brightness through WMI (`WmiMonitorBrightness`), sharing the persistent
+    PowerShell helper; Controls shows a percentage slider, or a note when the PC has no
+    adjustable display, and sends throttled updates while dragging.
+30. Added clipboard history: the agent remembers the last 20 clipboard texts it sent or
+    fetched (deduplicated, newest first) at `GET /api/clipboard/history`, and the
+    Clipboard card lists them with Copy and To PC buttons.
+31. Added startup apps management: `GET /api/startup` lists Windows login entries from the
+    Run keys and Startup folders, `POST /api/startup` toggles one through the
+    StartupApproved registry values, and Settings opens a Startup apps screen with
+    Disable/Enable buttons and each program's status.
+32. Added the in-app media player: audio and video files from the Files browser stream from
+    `/api/files/download` (now chunked with HTTP Range support) into an AVPlayer built on
+    the authenticated connection, with play/pause, a scrubber and elapsed/total times.
+33. Added the accent color choice: Settings shows six color swatches, and the chosen accent
+    is applied everywhere through the theme's accent (buttons, sliders, highlights, chart
+    lines, tab tint) and saved in UserDefaults so it survives relaunches.
+34. Added Empty Recycle Bin: `POST /api/recycle-bin/empty` reads the bin with
+    `SHQueryRecycleBin` and empties it with `SHEmptyRecycleBin` (no confirmation, progress
+    UI or sound), reporting how many items were removed; Controls has the button behind a
+    confirmation alert.
+35. Added multi-display capture: `GET /api/displays` enumerates monitors with their
+    rectangles, `/api/screenshot?display=` captures the chosen one, pointer `move_to`
+    maps across the virtual desktop (with `MOUSEEVENTF_VIRTUALDESK`), and the Display card
+    shows a picker when there is more than one monitor.
+36. Added moving items: `POST /api/files/move` moves a file or folder into another folder
+    inside `file_roots` (rename, falling back to `shutil.move` across drives), and the
+    Files browser's long-press menu offers Move with a folder-picker sheet.
+37. Added folder creation: `POST /api/files/mkdir` creates a folder inside `file_roots`,
+    and the Files browser's Upload menu has a New folder action that prompts for a name
+    and reloads the listing.
+38. Added GPU stats: the agent reads `nvidia-smi` (cached for two seconds, and disabled
+    after the first "not found") and puts `gpu` in `/api/status`; Home shows a compact GPU
+    card with load and VRAM when it is present.
 
 ## Next up (roadmap)
 

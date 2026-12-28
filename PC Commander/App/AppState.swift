@@ -8,6 +8,12 @@ import Observation
 import UIKit
 import WidgetKit
 
+/// Control Center control kinds, matching the widget extension.
+enum WidgetControlKind {
+    static let lock = "PCCommanderLockControl"
+    static let keepAwake = "PCCommanderKeepAwakeControl"
+}
+
 /// Holds the connection, polls the PC, and keeps a short history for the charts.
 @MainActor
 @Observable
@@ -40,6 +46,7 @@ final class AppState {
     private(set) var processes: [ProcessItem] = []
     private(set) var serverInfo: ServerInfo?
     private(set) var shortcuts = ShortcutsResponse(apps: [], commands: [])
+    private(set) var activity: [ActivityItem] = []
     private(set) var history: [CPUPoint] = []
 
     var isReachable = false
@@ -56,6 +63,36 @@ final class AppState {
     var timerStatus: TimerStatus?
     var timerFetchedAt = Date()
     var timerMessage: String?
+    var activityError: String?
+    private(set) var awakeActive = false
+    var awakeError: String?
+    var clipboardFromPC: String?
+    var clipboardMessage: String?
+    var clipboardError: String?
+    var isLoadingClipboard = false
+    private(set) var clipboardHistory: [ClipboardHistoryItem] = []
+    var clipboardHistoryError: String?
+    /// Displays reported by the PC, primary first; the empty list means unknown.
+    private(set) var displays: [DisplayInfo] = []
+    /// Which display the screenshot and live screen capture.
+    var selectedDisplay = 0
+    var torrentMessage: String?
+    private(set) var torrentBusyID: String?
+    var volume = 0
+    var volumeError: String?
+    private var volumeSendAt = Date.distantPast
+    private var volumeSendTask: Task<Void, Never>?
+    var brightness = 0
+    private(set) var brightnessAvailable: Bool?
+    var brightnessError: String?
+    private var brightnessSendAt = Date.distantPast
+    private var brightnessSendTask: Task<Void, Never>?
+    private(set) var startupItems: [StartupItem] = []
+    var startupError: String?
+    private(set) var startupBusyID: String?
+    var recycleMessage: String?
+    var recycleError: String?
+    var isEmptyingRecycleBin = false
 
     private var pollTask: Task<Void, Never>?
     private var client: PCClient? {
@@ -84,10 +121,21 @@ final class AppState {
 
     private let widgetDefaults = UserDefaults(suiteName: "group.com.organizationName.PC-Commander.shared")
     private var lastWidgetOnline: Bool?
+    private var lastWidgetAwake: Bool?
 
     private func syncWidgetConnection() {
         widgetDefaults?.set(PCClient.makeBaseURL(from: address)?.absoluteString ?? "", forKey: "pc.widget.baseURL")
         widgetDefaults?.set(token, forKey: "pc.widget.token")
+    }
+
+    /// Mirrors keep-awake into the shared App Group so the Control Center
+    /// toggle shows it, and reloads the control when the value changes.
+    private func syncWidgetAwake(_ on: Bool) {
+        widgetDefaults?.set(on, forKey: "pc.widget.awake")
+        if lastWidgetAwake != on {
+            lastWidgetAwake = on
+            ControlCenter.shared.reloadControls(ofKind: WidgetControlKind.keepAwake)
+        }
     }
 
     private func syncWidgetSnapshot(_ snapshot: ServerSnapshot?, online: Bool) {
@@ -144,6 +192,34 @@ final class AppState {
         snapshot = nil
         downloads = []
         processes = []
+        activity = []
+        activityError = nil
+        awakeActive = false
+        awakeError = nil
+        clipboardFromPC = nil
+        clipboardMessage = nil
+        clipboardError = nil
+        clipboardHistory = []
+        clipboardHistoryError = nil
+        displays = []
+        selectedDisplay = 0
+        torrentMessage = nil
+        torrentBusyID = nil
+        volume = 0
+        volumeError = nil
+        volumeSendTask?.cancel()
+        volumeSendTask = nil
+        brightness = 0
+        brightnessAvailable = nil
+        brightnessError = nil
+        brightnessSendTask?.cancel()
+        brightnessSendTask = nil
+        startupItems = []
+        startupError = nil
+        startupBusyID = nil
+        recycleMessage = nil
+        recycleError = nil
+        isEmptyingRecycleBin = false
         processMessage = nil
         screenshot = nil
         screenshotError = nil
@@ -206,6 +282,10 @@ final class AppState {
                 timerStatus = timer
                 timerFetchedAt = Date()
             }
+            if let awake = try? await client.keepAwakeStatus() {
+                awakeActive = awake.active
+                syncWidgetAwake(awake.active)
+            }
         } catch {
             isReachable = false
             lastError = error.localizedDescription
@@ -222,10 +302,31 @@ final class AppState {
                     wakeMac = mac
                 }
             }
+            if let list = try? await client.displays(), !list.isEmpty {
+                displays = list
+                if !list.contains(where: { $0.index == selectedDisplay }) {
+                    selectedDisplay = list.first?.index ?? 0
+                }
+            }
         }
     }
 
+    /// The display chosen for capture, or nil before the PC has reported any.
+    var selectedDisplayInfo: DisplayInfo? {
+        displays.first { $0.index == selectedDisplay } ?? displays.first
+    }
+
     // MARK: - Screenshot
+
+    /// One capture of the PC's display, for the live screen view.
+    func liveScreenFrame() async throws -> UIImage {
+        guard let client else { throw PCError.notConfigured }
+        let data = try await client.screenshot(display: selectedDisplay)
+        guard let image = UIImage(data: data) else {
+            throw PCError.server("The PC sent an image the app couldn't read.")
+        }
+        return image
+    }
 
     func captureScreenshot() async {
         guard let client else { return }
@@ -233,7 +334,7 @@ final class AppState {
         screenshotError = nil
         defer { isLoadingScreenshot = false }
         do {
-            let data = try await client.screenshot()
+            let data = try await client.screenshot(display: selectedDisplay)
             if let image = UIImage(data: data) {
                 screenshot = image
             } else {
@@ -245,6 +346,15 @@ final class AppState {
     }
 
     // MARK: - Mouse (touchpad)
+
+    /// Moves the PC's cursor to an absolute screen pixel, optionally clicking.
+    /// Used by the live screen, which maps taps onto the screen resolution.
+    func moveCursor(x: Double, y: Double, click: Bool) async throws {
+        guard let client else { throw PCError.notConfigured }
+        var payload: [String: Any] = ["command": "move_to", "x": x, "y": y, "click": click]
+        if click { payload["button"] = "left" }
+        try await client.mouse(payload)
+    }
 
     private var pendingMoveX: Double = 0
     private var pendingMoveY: Double = 0
@@ -349,6 +459,63 @@ final class AppState {
         return try await client.downloadFile(path: path)
     }
 
+    /// Finds files and folders by name under the PC's configured file roots.
+    func searchFiles(query: String) async throws -> SearchResponse {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.searchFiles(query: query)
+    }
+
+    /// Streams a file on the PC: the authenticated download URL and the token
+    /// header a media player has to send with it.
+    func fileDownloadURL(path: String) -> (url: URL, token: String)? {
+        guard let base = PCClient.makeBaseURL(from: address), !token.isEmpty else { return nil }
+        var components = URLComponents(url: base.appendingPathComponent("/api/files/download"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return nil }
+        return (url, token)
+    }
+
+    /// Renames a file or folder on the PC.
+    @discardableResult
+    func renameFile(path: String, newName: String) async throws -> String {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.renameFile(path: path, newName: newName)
+    }
+
+    /// Creates a new folder in a folder on the PC.
+    @discardableResult
+    func createFolder(name: String, in folder: String) async throws -> String {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.createFolder(name: name, in: folder)
+    }
+
+    /// Moves a file or folder on the PC into another folder under the file roots.
+    @discardableResult
+    func moveFile(path: String, destination: String) async throws -> String {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.moveFile(path: path, destination: destination)
+    }
+
+    /// Deletes a file or folder on the PC.
+    @discardableResult
+    func deleteFile(path: String) async throws -> String {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.deleteFile(path: path)
+    }
+
+    /// Reads the start of a text file on the PC for the in-app preview.
+    func previewTextFile(path: String) async throws -> FileTextPreview {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.previewTextFile(path: path)
+    }
+
+    /// Uploads a file into a folder on the PC and returns the saved file's name.
+    func uploadFile(name: String, folder: String, data: Data) async throws -> String {
+        guard let client else { throw PCError.notConfigured }
+        let result = try await client.uploadFile(name: name, folder: folder, data: data)
+        return result.name ?? name
+    }
+
     // MARK: - Sleep timer
 
     @discardableResult
@@ -379,6 +546,228 @@ final class AppState {
         }
     }
 
+    // MARK: - Volume
+
+    /// Reads the PC's current master volume so the slider starts at its level.
+    func loadVolume() async {
+        guard let client else { return }
+        do {
+            volume = try await client.volume()
+            volumeError = nil
+        } catch {
+            volumeError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func setVolume(_ percent: Int) async -> Bool {
+        guard let client else { return false }
+        let clamped = min(100, max(0, percent))
+        do {
+            _ = try await client.setVolume(clamped)
+            volumeError = nil
+            return true
+        } catch {
+            volumeError = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Slider dragging: updates the level at once and sends it at most every
+    /// 150 ms, with a trailing send for the final position.
+    func previewVolume(_ percent: Int) {
+        let clamped = min(100, max(0, percent))
+        volume = clamped
+        let now = Date()
+        if now.timeIntervalSince(volumeSendAt) >= 0.15 {
+            volumeSendAt = now
+            Task { await setVolume(clamped) }
+        } else {
+            volumeSendTask?.cancel()
+            volumeSendTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                await self?.setVolume(clamped)
+            }
+        }
+    }
+
+    // MARK: - Brightness
+
+    /// Reads the PC's current display brightness, or learns it has none.
+    func loadBrightness() async {
+        guard let client else { return }
+        do {
+            if let value = try await client.brightness() {
+                brightness = value
+                brightnessAvailable = true
+            } else {
+                brightnessAvailable = false
+            }
+            brightnessError = nil
+        } catch {
+            brightnessError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func setBrightness(_ percent: Int) async -> Bool {
+        guard let client else { return false }
+        let clamped = min(100, max(0, percent))
+        do {
+            _ = try await client.setBrightness(clamped)
+            brightnessError = nil
+            return true
+        } catch {
+            brightnessError = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Slider dragging: updates the level at once and sends it at most every
+    /// 150 ms, with a trailing send for the final position.
+    func previewBrightness(_ percent: Int) {
+        let clamped = min(100, max(0, percent))
+        brightness = clamped
+        let now = Date()
+        if now.timeIntervalSince(brightnessSendAt) >= 0.15 {
+            brightnessSendAt = now
+            Task { await setBrightness(clamped) }
+        } else {
+            brightnessSendTask?.cancel()
+            brightnessSendTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                await self?.setBrightness(clamped)
+            }
+        }
+    }
+
+    // MARK: - Recycle Bin
+
+    /// Empties the PC's Recycle Bin and keeps the agent's report for the UI.
+    @discardableResult
+    func emptyRecycleBin() async -> Bool {
+        guard let client else { return false }
+        isEmptyingRecycleBin = true
+        recycleError = nil
+        defer { isEmptyingRecycleBin = false }
+        do {
+            recycleMessage = try await client.emptyRecycleBin()
+            return true
+        } catch {
+            recycleError = error.localizedDescription
+            recycleMessage = nil
+            return false
+        }
+    }
+
+    // MARK: - Startup apps
+
+    func loadStartupItems() async {
+        guard let client else { return }
+        do {
+            startupItems = try await client.startupItems()
+            startupError = nil
+        } catch {
+            startupError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func setStartupItem(_ item: StartupItem, enabled: Bool) async -> Bool {
+        guard let client else { return false }
+        startupBusyID = item.id
+        defer { startupBusyID = nil }
+        do {
+            _ = try await client.setStartupItem(id: item.id, enabled: enabled)
+            startupError = nil
+            await loadStartupItems()
+            return true
+        } catch {
+            startupError = error.localizedDescription
+            return false
+        }
+    }
+
+    // MARK: - Torrents
+
+    /// Pauses or resumes one torrent, then refreshes the list to show its new state.
+    @discardableResult
+    func controlTorrent(_ item: DownloadItem, action: String) async -> Bool {
+        guard let client else { return false }
+        torrentBusyID = item.id
+        defer { torrentBusyID = nil }
+        do {
+            _ = try await client.controlTorrent(hash: item.id, action: action)
+            torrentMessage = action == "pause" ? "Paused \(item.name)." : "Resumed \(item.name)."
+            await refreshDownloads()
+            return true
+        } catch {
+            torrentMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    // MARK: - Clipboard
+
+    @discardableResult
+    func sendClipboard(_ text: String) async -> Bool {
+        guard let client else { return false }
+        do {
+            try await client.setClipboard(text: text)
+            clipboardError = nil
+            clipboardMessage = "Copied to the PC's clipboard."
+            await loadClipboardHistory()
+            return true
+        } catch {
+            clipboardError = error.localizedDescription
+            clipboardMessage = nil
+            return false
+        }
+    }
+
+    func fetchClipboard() async {
+        guard let client else { return }
+        isLoadingClipboard = true
+        clipboardError = nil
+        defer { isLoadingClipboard = false }
+        do {
+            clipboardFromPC = try await client.clipboard()
+            clipboardMessage = nil
+            await loadClipboardHistory()
+        } catch {
+            clipboardError = error.localizedDescription
+        }
+    }
+
+    /// Recent clipboard texts the agent remembers, newest first.
+    func loadClipboardHistory() async {
+        guard let client else { return }
+        do {
+            clipboardHistory = try await client.clipboardHistory()
+            clipboardHistoryError = nil
+        } catch {
+            clipboardHistoryError = error.localizedDescription
+        }
+    }
+
+    // MARK: - Keep awake
+
+    @discardableResult
+    func setKeepAwake(_ on: Bool) async -> Bool {
+        guard let client else { return false }
+        do {
+            awakeActive = try await client.setKeepAwake(on: on).active
+            syncWidgetAwake(awakeActive)
+            awakeError = nil
+            return true
+        } catch {
+            awakeError = error.localizedDescription
+            return false
+        }
+    }
+
     // MARK: - Launch shortcuts
 
     func fetchShortcuts() async throws {
@@ -402,6 +791,18 @@ final class AppState {
             host: host,
             macAddress: serverInfo?.macAddress
         )
+    }
+
+    // MARK: - Activity log
+
+    func refreshActivity() async {
+        guard let client else { return }
+        do {
+            activity = try await client.activity().items
+            activityError = nil
+        } catch {
+            activityError = error.localizedDescription
+        }
     }
 
     // MARK: - Wake-on-LAN

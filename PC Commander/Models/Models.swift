@@ -18,10 +18,11 @@ struct ServerSnapshot: Codable, Equatable {
     var disks: [DiskInfo]
     var network: NetworkInfo
     var battery: BatteryInfo?
+    var gpu: GPUInfo?
     var time: Double
 
     enum CodingKeys: String, CodingKey {
-        case online, host, os, uptime, cpu, cores, disks, network, battery, time
+        case online, host, os, uptime, cpu, cores, disks, network, battery, gpu, time
         case memoryUsed = "memory_used"
         case memoryTotal = "memory_total"
         case memoryPercent = "memory_percent"
@@ -52,6 +53,23 @@ struct BatteryInfo: Codable, Equatable {
     var plugged: Bool
 }
 
+struct GPUInfo: Codable, Equatable {
+    var name: String
+    var percent: Double
+    var memoryUsed: Double
+    var memoryTotal: Double
+
+    var memoryPercent: Double {
+        memoryTotal > 0 ? memoryUsed / memoryTotal * 100 : 0
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, percent
+        case memoryUsed = "memory_used"
+        case memoryTotal = "memory_total"
+    }
+}
+
 struct DownloadsResponse: Codable, Equatable {
     var items: [DownloadItem]
     var time: Double
@@ -66,6 +84,7 @@ struct DownloadItem: Codable, Equatable, Identifiable {
     var rate: Double
     var eta: Double?
     var state: String?
+    var paused: Bool?
     var source: String
 
     /// 0...1 when the source reports progress, otherwise nil (indeterminate).
@@ -77,6 +96,12 @@ struct DownloadItem: Codable, Equatable, Identifiable {
     var doneBytes: Double { done ?? 0 }
 
     var isTorrent: Bool { source == "qbittorrent" }
+
+    var isPaused: Bool {
+        if let paused { return paused }
+        guard let state = state?.lowercased() else { return false }
+        return state.contains("paused") || state.contains("stopped")
+    }
 }
 
 struct ProcessesResponse: Codable, Equatable {
@@ -98,10 +123,42 @@ struct FileEntry: Codable, Equatable, Identifiable, Hashable {
         return imageExtensions.contains((name as NSString).pathExtension.lowercased())
     }
 
+    var isText: Bool {
+        let textExtensions: Set<String> = [
+            "txt", "md", "markdown", "log", "json", "xml", "yaml", "yml", "csv", "tsv",
+            "ini", "cfg", "conf", "toml", "js", "ts", "jsx", "tsx", "swift", "py", "sh",
+            "bat", "cmd", "ps1", "html", "htm", "css", "sql", "rst",
+        ]
+        return textExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    var isPDF: Bool {
+        (name as NSString).pathExtension.lowercased() == "pdf"
+    }
+
+    var isVideo: Bool {
+        let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "3gp"]
+        return videoExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    var isAudio: Bool {
+        let audioExtensions: Set<String> = ["mp3", "m4a", "wav", "aac", "aif", "aiff", "flac", "caf"]
+        return audioExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    var isMedia: Bool { isVideo || isAudio }
+
     enum CodingKeys: String, CodingKey {
         case name, path, size, modified
         case isDir = "is_dir"
     }
+}
+
+struct FileTextPreview: Codable, Equatable {
+    var name: String
+    var size: Double
+    var truncated: Bool
+    var text: String
 }
 
 struct FileListing: Codable, Equatable {
@@ -109,6 +166,58 @@ struct FileListing: Codable, Equatable {
     var parent: String?
     var roots: [String]
     var entries: [FileEntry]
+}
+
+struct SearchResult: Codable, Equatable, Identifiable, Hashable {
+    var name: String
+    var path: String
+    var folder: String
+    var isDir: Bool
+    var size: Double
+    var modified: Double
+
+    var id: String { path }
+
+    var isImage: Bool {
+        let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tiff", "tif"]
+        return imageExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    var isText: Bool {
+        let textExtensions: Set<String> = [
+            "txt", "md", "markdown", "log", "json", "xml", "yaml", "yml", "csv", "tsv",
+            "ini", "cfg", "conf", "toml", "js", "ts", "jsx", "tsx", "swift", "py", "sh",
+            "bat", "cmd", "ps1", "html", "htm", "css", "sql", "rst",
+        ]
+        return textExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    var isPDF: Bool {
+        (name as NSString).pathExtension.lowercased() == "pdf"
+    }
+
+    var isVideo: Bool {
+        let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "3gp"]
+        return videoExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    var isAudio: Bool {
+        let audioExtensions: Set<String> = ["mp3", "m4a", "wav", "aac", "aif", "aiff", "flac", "caf"]
+        return audioExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    var isMedia: Bool { isVideo || isAudio }
+
+    enum CodingKeys: String, CodingKey {
+        case name, path, folder, size, modified
+        case isDir = "is_dir"
+    }
+}
+
+struct SearchResponse: Codable, Equatable {
+    var query: String
+    var items: [SearchResult]
+    var truncated: Bool
 }
 
 struct TimerStatus: Codable, Equatable {
@@ -129,6 +238,84 @@ struct TimerResponse: Codable {
     var message: String?
     var error: String?
     var timer: TimerStatus?
+}
+
+struct AwakeStatus: Codable, Equatable {
+    var active: Bool
+    var since: Double?
+}
+
+struct AwakeResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var awake: AwakeStatus?
+}
+
+struct ClipboardResponse: Codable {
+    var text: String
+}
+
+struct ClipboardHistoryItem: Codable, Equatable, Identifiable {
+    var id: Int
+    var text: String
+    var time: Double
+    var source: String
+}
+
+struct ClipboardHistoryResponse: Codable, Equatable {
+    var items: [ClipboardHistoryItem]
+}
+
+struct VolumeStatus: Codable, Equatable {
+    var volume: Int
+}
+
+struct VolumeResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var volume: Int?
+}
+
+struct BrightnessStatus: Codable, Equatable {
+    var available: Bool
+    var brightness: Int?
+}
+
+struct BrightnessResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var brightness: Int?
+}
+
+struct StartupItem: Codable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    var command: String
+    var location: String
+    var source: String
+    var enabled: Bool
+}
+
+struct StartupResponse: Codable, Equatable {
+    var items: [StartupItem]
+}
+
+struct StartupUpdateResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var enabled: Bool?
+}
+
+struct RecycleBinResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var count: Int?
+    var size: Double?
 }
 
 struct ShortcutItem: Codable, Equatable, Identifiable, Hashable {
@@ -160,14 +347,36 @@ struct ProcessItem: Codable, Equatable, Identifiable {
     var id: Int { pid }
 }
 
+struct ScreenSize: Codable, Equatable {
+    var width: Int
+    var height: Int
+}
+
+struct DisplayInfo: Codable, Equatable, Identifiable {
+    var index: Int
+    var name: String
+    var x: Int
+    var y: Int
+    var width: Int
+    var height: Int
+    var primary: Bool
+
+    var id: Int { index }
+}
+
+struct DisplaysResponse: Codable, Equatable {
+    var displays: [DisplayInfo]
+}
+
 struct ServerInfo: Codable, Equatable {
     var apps: [String]
     var commands: [String]
     var host: String
     var macAddress: String?
+    var screen: ScreenSize?
 
     enum CodingKeys: String, CodingKey {
-        case apps, commands, host
+        case apps, commands, host, screen
         case macAddress = "mac_address"
     }
 }
@@ -176,6 +385,28 @@ struct ActionResponse: Codable {
     var ok: Bool
     var message: String?
     var error: String?
+}
+
+struct ActivityItem: Codable, Equatable, Identifiable {
+    var id: Int
+    var time: Double
+    var action: String
+    var ok: Bool
+    var detail: String?
+}
+
+struct ActivityResponse: Codable, Equatable {
+    var items: [ActivityItem]
+    var time: Double
+}
+
+struct UploadResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var name: String?
+    var path: String?
+    var size: Double?
 }
 
 enum PCError: LocalizedError {

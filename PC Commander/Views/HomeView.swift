@@ -9,6 +9,7 @@ struct HomeView: View {
     @Environment(AppState.self) private var app
     @State private var showWakeHelp = false
     @State private var showFiles = false
+    @State private var showActivity = false
 
     var body: some View {
         NavigationStack {
@@ -23,6 +24,7 @@ struct HomeView: View {
                         if let snap = app.snapshot {
                             cpuCard(snap)
                             memoryCard(snap)
+                            if let gpu = snap.gpu { gpuCard(gpu) }
                             if !snap.disks.isEmpty { disksCard(snap) }
                             networkCard(snap)
                             infoCard(snap)
@@ -35,7 +37,15 @@ struct HomeView: View {
             .navigationTitle("Home")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showActivity = true
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(Theme.cyan)
+                    }
+                    .accessibilityLabel("Activity log")
+
                     Button {
                         showFiles = true
                     } label: {
@@ -50,6 +60,9 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showFiles) {
                 FilesView()
+            }
+            .sheet(isPresented: $showActivity) {
+                ActivityLogView()
             }
         }
     }
@@ -73,12 +86,23 @@ struct HomeView: View {
                 }
                 Spacer()
                 if app.isReachable, let snap = app.snapshot {
-                    Text(snap.os)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Theme.blue.opacity(0.2)))
-                        .foregroundStyle(Theme.blue)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Text(snap.os)
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(Theme.blue.opacity(0.2)))
+                            .foregroundStyle(Theme.blue)
+                        if app.awakeActive {
+                            Label("Awake", systemImage: "cup.and.saucer.fill")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Theme.green.opacity(0.2)))
+                                .foregroundStyle(Theme.green)
+                                .accessibilityLabel("Keep awake is active")
+                        }
+                    }
                 }
             }
         }
@@ -176,6 +200,43 @@ struct HomeView: View {
                 Text("\(Fmt.bytes(snap.memoryUsed)) of \(Fmt.bytes(snap.memoryTotal)) used")
                     .font(.caption)
                     .foregroundStyle(Theme.dimText)
+            }
+        }
+    }
+
+    // MARK: - GPU
+
+    private func gpuCard(_ gpu: GPUInfo) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("GPU", systemImage: "cpu")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.dimText)
+                    Spacer()
+                    Text(String(format: "%.0f%%", gpu.percent))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundStyle(color(for: gpu.percent))
+                }
+                if !gpu.name.isEmpty {
+                    Text(gpu.name)
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                        .lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("VRAM")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.dimText)
+                        Spacer()
+                        Text("\(Fmt.bytes(gpu.memoryUsed)) / \(Fmt.bytes(gpu.memoryTotal))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Theme.dimText)
+                    }
+                    ProgressView(value: min(1, max(0, gpu.memoryPercent / 100)))
+                        .tint(color(for: gpu.memoryPercent))
+                }
             }
         }
     }

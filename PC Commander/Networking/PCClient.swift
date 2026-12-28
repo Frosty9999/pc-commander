@@ -32,7 +32,7 @@ struct PCClient {
 
     // MARK: - Requests
 
-    private func request(_ path: String, method: String = "GET", body: Data? = nil, query: [URLQueryItem]? = nil) async throws -> Data {
+    private func request(_ path: String, method: String = "GET", body: Data? = nil, query: [URLQueryItem]? = nil, contentType: String? = nil, timeout: TimeInterval = 6) async throws -> Data {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         if let query {
             components?.queryItems = query
@@ -42,11 +42,11 @@ struct PCClient {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 6
+        request.timeoutInterval = timeout
         request.setValue(token, forHTTPHeaderField: "X-PC-Token")
         if let body {
             request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(contentType ?? "application/json", forHTTPHeaderField: "Content-Type")
         }
 
         let data: Data
@@ -103,9 +103,23 @@ struct PCClient {
         return decoded.message ?? "Ended"
     }
 
-    /// JPEG capture of the PC's primary display, over the same authenticated connection.
+    /// The PC's displays (one entry on a single-monitor PC), primary first.
+    func displays() async throws -> [DisplayInfo] {
+        let data = try await request("/api/displays")
+        return try decode(DisplaysResponse.self, from: data).displays
+    }
+
+    /// The latest capture of one display of the PC's screen.
     func screenshot() async throws -> Data {
         try await request("/api/screenshot")
+    }
+
+    /// JPEG capture of one display (0 is the primary/first).
+    func screenshot(display: Int) async throws -> Data {
+        try await request(
+            "/api/screenshot",
+            query: [URLQueryItem(name: "display", value: String(display))]
+        )
     }
 
     /// Sends a mouse command: move, click or scroll.
@@ -136,6 +150,94 @@ struct PCClient {
         try await request("/api/files/download", query: [URLQueryItem(name: "path", value: path)])
     }
 
+    /// Finds files and folders by name under the agent's configured file roots.
+    func searchFiles(query: String, limit: Int = 50) async throws -> SearchResponse {
+        let data = try await request(
+            "/api/files/search",
+            query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "limit", value: String(limit)),
+            ],
+            timeout: 20
+        )
+        return try decode(SearchResponse.self, from: data)
+    }
+
+    /// Reads the start of a text file inside the agent's file roots, capped in size.
+    func previewTextFile(path: String, maxBytes: Int = 262_144) async throws -> FileTextPreview {
+        let data = try await request(
+            "/api/files/preview",
+            query: [
+                URLQueryItem(name: "path", value: path),
+                URLQueryItem(name: "max_bytes", value: String(maxBytes)),
+            ]
+        )
+        return try decode(FileTextPreview.self, from: data)
+    }
+
+    /// Pauses or resumes one qBittorrent torrent, by its hash.
+    func controlTorrent(hash: String, action: String) async throws -> String {
+        let body = try JSONSerialization.data(withJSONObject: ["hash": hash, "action": action])
+        let data = try await request("/api/torrents/control", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not control the torrent.") }
+        return decoded.message ?? "Done"
+    }
+
+    /// Renames a file or folder inside the agent's file roots.
+    func renameFile(path: String, newName: String) async throws -> String {
+        let body = try JSONSerialization.data(withJSONObject: ["path": path, "name": newName])
+        let data = try await request("/api/files/rename", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not rename that item.") }
+        return decoded.message ?? "Renamed"
+    }
+
+    /// Creates a new folder inside a folder under the agent's file roots.
+    func createFolder(name: String, in folder: String) async throws -> String {
+        let body = try JSONSerialization.data(withJSONObject: ["path": folder, "name": name])
+        let data = try await request("/api/files/mkdir", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not create that folder.") }
+        return decoded.message ?? "Folder created"
+    }
+
+    /// Moves a file or folder into another folder inside the agent's file roots.
+    func moveFile(path: String, destination: String) async throws -> String {
+        let body = try JSONSerialization.data(withJSONObject: ["path": path, "destination": destination])
+        let data = try await request("/api/files/move", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not move that item.") }
+        return decoded.message ?? "Moved"
+    }
+
+    /// Deletes a file or folder inside the agent's file roots.
+    func deleteFile(path: String) async throws -> String {
+        let body = try JSONSerialization.data(withJSONObject: ["path": path])
+        let data = try await request("/api/files/delete", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not delete that item.") }
+        return decoded.message ?? "Deleted"
+    }
+
+    /// Sends a file from the phone into a folder inside the agent's file roots.
+    func uploadFile(name: String, folder: String, data: Data) async throws -> UploadResponse {
+        let response = try await request(
+            "/api/files/upload",
+            method: "POST",
+            body: data,
+            query: [
+                URLQueryItem(name: "path", value: folder),
+                URLQueryItem(name: "name", value: name),
+            ],
+            contentType: "application/octet-stream",
+            timeout: 60
+        )
+        let decoded = try decode(UploadResponse.self, from: response)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "The upload failed.") }
+        return decoded
+    }
+
     /// Current sleep timer state on the PC.
     func timerStatus() async throws -> TimerStatus {
         let data = try await request("/api/timer")
@@ -160,6 +262,104 @@ struct PCClient {
         let decoded = try decode(TimerResponse.self, from: data)
         if !decoded.ok { throw PCError.server(decoded.error ?? "Could not cancel the timer.") }
         return decoded.timer ?? TimerStatus(active: false, action: nil, remaining: 0, total: 0, endsAt: nil)
+    }
+
+    /// Recent actions taken from the phone, as recorded by the agent.
+    func activity(limit: Int = 50) async throws -> ActivityResponse {
+        let data = try await request("/api/activity", query: [URLQueryItem(name: "limit", value: String(limit))])
+        return try decode(ActivityResponse.self, from: data)
+    }
+
+    /// Whether the PC is being held out of sleep right now.
+    func keepAwakeStatus() async throws -> AwakeStatus {
+        let data = try await request("/api/awake")
+        return try decode(AwakeStatus.self, from: data)
+    }
+
+    /// Turns keep-awake on or off.
+    func setKeepAwake(on: Bool) async throws -> AwakeStatus {
+        let body = try JSONSerialization.data(withJSONObject: ["on": on])
+        let data = try await request("/api/awake", method: "POST", body: body)
+        let decoded = try decode(AwakeResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not change keep-awake.") }
+        return decoded.awake ?? AwakeStatus(active: on, since: nil)
+    }
+
+    /// The PC's master output volume, 0–100.
+    func volume() async throws -> Int {
+        let data = try await request("/api/volume")
+        return try decode(VolumeStatus.self, from: data).volume
+    }
+
+    /// Sets the PC's master output volume, 0–100.
+    func setVolume(_ percent: Int) async throws -> Int {
+        let body = try JSONSerialization.data(withJSONObject: ["volume": percent])
+        let data = try await request("/api/volume", method: "POST", body: body)
+        let decoded = try decode(VolumeResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not set the volume.") }
+        return decoded.volume ?? percent
+    }
+
+    /// The PC's display brightness, or nil when it has no adjustable display.
+    func brightness() async throws -> Int? {
+        let data = try await request("/api/brightness")
+        let status = try decode(BrightnessStatus.self, from: data)
+        return status.available ? status.brightness : nil
+    }
+
+    /// Empties the PC's Recycle Bin and returns what the agent reported.
+    func emptyRecycleBin() async throws -> String {
+        let data = try await request("/api/recycle-bin/empty", method: "POST", body: Data("{}".utf8))
+        let decoded = try decode(RecycleBinResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not empty the Recycle Bin.") }
+        return decoded.message ?? "Recycle Bin emptied"
+    }
+
+    /// Programs Windows starts at login, with their enabled state.
+    func startupItems() async throws -> [StartupItem] {
+        let data = try await request("/api/startup")
+        return try decode(StartupResponse.self, from: data).items
+    }
+
+    /// Enables or disables one startup entry.
+    func setStartupItem(id: String, enabled: Bool) async throws -> Bool {
+        let body = try JSONSerialization.data(withJSONObject: ["id": id, "enabled": enabled])
+        let data = try await request("/api/startup", method: "POST", body: body)
+        let decoded = try decode(StartupUpdateResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not change that startup item.") }
+        return decoded.enabled ?? enabled
+    }
+
+    /// Sets the PC's display brightness, 0–100.
+    func setBrightness(_ percent: Int) async throws -> Int {
+        let body = try JSONSerialization.data(withJSONObject: ["brightness": percent])
+        let data = try await request("/api/brightness", method: "POST", body: body)
+        let decoded = try decode(BrightnessResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not set the brightness.") }
+        return decoded.brightness ?? percent
+    }
+
+    /// The text currently on the PC's clipboard.
+    func clipboard() async throws -> String {
+        let data = try await request("/api/clipboard")
+        return try decode(ClipboardResponse.self, from: data).text
+    }
+
+    /// Recent clipboard texts remembered by the agent, newest first.
+    func clipboardHistory(limit: Int = 20) async throws -> [ClipboardHistoryItem] {
+        let data = try await request(
+            "/api/clipboard/history",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        return try decode(ClipboardHistoryResponse.self, from: data).items
+    }
+
+    /// Copies text to the PC's clipboard.
+    func setClipboard(text: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["text": text])
+        let data = try await request("/api/clipboard", method: "POST", body: body)
+        let decoded = try decode(ActionResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not copy to the PC's clipboard.") }
     }
 
     /// Full list of whitelisted apps and commands with their targets.

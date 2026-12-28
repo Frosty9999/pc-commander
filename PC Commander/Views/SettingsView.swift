@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var shortcutEditor: ShortcutEditor?
     @State private var pendingRemoval: ShortcutRemoval?
     @State private var shortcutError: String?
+    @State private var showStartup = false
 
     var body: some View {
         NavigationStack {
@@ -20,7 +21,9 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         connectionCard
+                        accentCard
                         shortcutsCard
+                        startupCard
                         agentHelpCard
                         if let info = app.serverInfo {
                             serverCard(info)
@@ -52,6 +55,9 @@ struct SettingsView: View {
             }
             .sheet(item: $shortcutEditor) { editor in
                 ShortcutEditorView(editor: editor)
+            }
+            .sheet(isPresented: $showStartup) {
+                StartupView()
             }
             .confirmationDialog(
                 pendingRemoval.map { "Remove \($0.name)?" } ?? "",
@@ -111,6 +117,42 @@ struct SettingsView: View {
                         .fontWeight(.semibold)
                 }
                 .font(.subheadline)
+            }
+        }
+    }
+
+    // MARK: - Accent color
+
+    private var accentCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionLabel("Accent color")
+                HStack(spacing: 16) {
+                    ForEach(AccentChoice.allCases) { choice in
+                        Button {
+                            AccentTheme.shared.choice = choice
+                        } label: {
+                            Circle()
+                                .fill(choice.color)
+                                .frame(width: 28, height: 28)
+                                .overlay(
+                                    Circle()
+                                        .stroke(Color.white, lineWidth: 2)
+                                        .padding(-4)
+                                        .opacity(AccentTheme.shared.choice == choice ? 1 : 0)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(choice.title)
+                        .accessibilityAddTraits(
+                            AccentTheme.shared.choice == choice ? .isSelected : []
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
+                Text("Recolors buttons, sliders, highlights and chart lines.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.dimText)
             }
         }
     }
@@ -230,6 +272,39 @@ struct SettingsView: View {
             shortcutError = nil
         } catch {
             shortcutError = error.localizedDescription
+        }
+    }
+
+    private var startupCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionLabel("Startup apps")
+                Text("See the programs Windows starts at login and disable or re-enable them.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.dimText)
+                Button {
+                    showStartup = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "rocket")
+                        Text("Manage startup apps")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Theme.cyan.opacity(0.15))
+                    )
+                    .foregroundStyle(Theme.cyan)
+                }
+                .buttonStyle(.plain)
+                .disabled(!app.isReachable)
+            }
         }
     }
 

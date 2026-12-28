@@ -34,6 +34,11 @@ try:
 except Exception:
     psutil = None
 
+try:
+    import winreg  # type: ignore
+except Exception:
+    winreg = None
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 
@@ -267,8 +272,75 @@ class StatsCollector:
             "disks": self._disks(),
             "network": net,
             "battery": self._battery(),
+            "gpu": GPU.snapshot(),
             "time": time.time(),
         }
+
+
+# --------------------------------------------------------------------------
+# GPU (NVIDIA via nvidia-smi)
+# --------------------------------------------------------------------------
+
+class GpuMonitor:
+    """Reads NVIDIA GPU load and VRAM through nvidia-smi when it is available."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cached = None
+        self._checked_at = 0.0
+        self._available = None  # None = not checked yet, False = no nvidia-smi
+
+    def snapshot(self):
+        with self._lock:
+            now = time.monotonic()
+            if now - self._checked_at < 2.0:
+                return self._cached
+            self._checked_at = now
+            if self._available is False:
+                return None
+            try:
+                result = subprocess.run(
+                    ["nvidia-smi",
+                     "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+                     "--format=csv,noheader,nounits"],
+                    capture_output=True, text=True, timeout=3,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except FileNotFoundError:
+                self._available = False
+                self._cached = None
+                return None
+            except Exception:
+                return self._cached
+            if result.returncode != 0:
+                self._available = True
+                self._cached = None
+                return None
+            lines = [ln for ln in result.stdout.strip().splitlines() if ln.strip()]
+            if not lines:
+                self._available = True
+                self._cached = None
+                return None
+            parts = [p.strip() for p in lines[0].split(",")]
+            if len(parts) < 4:
+                self._cached = None
+                return None
+            try:
+                name = parts[0]
+                percent = float(parts[1].replace("[N/A]", "0"))
+                used = float(parts[2].replace("[N/A]", "0")) * 1024 * 1024
+                total = float(parts[3].replace("[N/A]", "0")) * 1024 * 1024
+            except ValueError:
+                self._cached = None
+                return None
+            self._available = True
+            self._cached = {
+                "name": name,
+                "percent": round(percent, 1),
+                "memory_used": used,
+                "memory_total": total,
+            }
+            return self._cached
 
 
 # --------------------------------------------------------------------------
@@ -381,7 +453,7 @@ class DownloadsMonitor:
             return []
         try:
             raw, _ = self._qb_request(
-                "/api/v2/torrents/info?filter=active",
+                "/api/v2/torrents/info",
                 headers={"Cookie": cookie, "Referer": qb.get("url")})
             items = json.loads(raw.decode("utf-8") or "[]")
         except Exception:
@@ -390,6 +462,14 @@ class DownloadsMonitor:
 
         out = []
         for t in items:
+            state = str(t.get("state", ""))
+            paused = "paused" in state.lower() or "stopped" in state.lower()
+            progress = t.get("progress", 0.0)
+            active = (t.get("dlspeed", 0) or 0) > 0 or (t.get("upspeed", 0) or 0) > 0
+            # Active transfers, paused ones (so they can be resumed), and any
+            # unfinished download, without listing completed seeding torrents.
+            if not (active or paused or (progress and progress < 1)):
+                continue
             size = t.get("size") or 0
             done = t.get("completed") or 0
             out.append({
@@ -397,13 +477,52 @@ class DownloadsMonitor:
                 "name": t.get("name", "Torrent"),
                 "size": size,
                 "done": done,
-                "progress": t.get("progress", 0.0),
+                "progress": progress,
                 "rate": t.get("dlspeed", 0),
                 "eta": t.get("eta", 0),
-                "state": t.get("state", ""),
+                "state": state,
+                "paused": paused,
                 "source": "qbittorrent",
             })
         return out
+
+    def control_torrent(self, torrent_hash, action):
+        """Pauses or resumes one torrent through the qBittorrent WebUI API."""
+        qb = self.config.get("qbittorrent") or {}
+        if not qb.get("url"):
+            raise RuntimeError("qBittorrent is not configured in the agent config")
+        action = (action or "").strip().lower()
+        if action not in ("pause", "resume"):
+            raise RuntimeError("action must be 'pause' or 'resume'")
+        torrent_hash = (torrent_hash or "").strip()
+        if not torrent_hash:
+            raise RuntimeError("a torrent hash is required")
+        cookie = self._qb_login()
+        if not cookie:
+            raise RuntimeError("could not sign in to qBittorrent")
+        body = urllib.parse.urlencode({"hashes": torrent_hash}).encode()
+        headers = {
+            "Cookie": cookie,
+            "Referer": qb.get("url"),
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        # qBittorrent 5 renamed pause/resume to stop/start, so try both.
+        if action == "pause":
+            paths = ("/api/v2/torrents/pause", "/api/v2/torrents/stop")
+        else:
+            paths = ("/api/v2/torrents/resume", "/api/v2/torrents/start")
+        last_error = None
+        for path in paths:
+            try:
+                self._qb_request(path, body, headers)
+                return ("paused " if action == "pause" else "resumed ") + torrent_hash[:8]
+            except Exception as e:
+                last_error = e
+                if getattr(e, "code", None) == 404:
+                    continue
+                break
+        self._qb_auth = None
+        raise RuntimeError(f"qBittorrent did not accept the {action} request: {last_error}")
 
     def snapshot(self):
         return {"items": self.scan() + self.torrents(), "time": time.time()}
@@ -631,18 +750,126 @@ def end_process(pid, expected_name=None):
 
 
 # --------------------------------------------------------------------------
+# Displays
+# --------------------------------------------------------------------------
+
+class _RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_uint32),
+        ("rcMonitor", _RECT),
+        ("rcWork", _RECT),
+        ("dwFlags", ctypes.c_uint32),
+    ]
+
+
+def list_displays():
+    """The PC's displays with their virtual-desktop rectangles, primary first."""
+    if not IS_WINDOWS:
+        w, h = screen_size()
+        if w <= 0 or h <= 0:
+            return []
+        return [{"index": 0, "name": "Display 1", "x": 0, "y": 0,
+                 "width": w, "height": h, "primary": True}]
+    user32 = ctypes.windll.user32
+    try:
+        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        user32.GetMonitorInfoW.restype = ctypes.c_int
+    except Exception:
+        pass
+    found = []
+
+    def _callback(hmonitor, hdc, lprect, data):
+        info = _MONITORINFO()
+        info.cbSize = ctypes.sizeof(_MONITORINFO)
+        try:
+            ok = user32.GetMonitorInfoW(hmonitor, ctypes.byref(info))
+        except Exception:
+            ok = 0
+        if ok:
+            r = info.rcMonitor
+            found.append({
+                "x": int(r.left),
+                "y": int(r.top),
+                "width": int(r.right - r.left),
+                "height": int(r.bottom - r.top),
+                "primary": bool(info.dwFlags & 1),
+            })
+        return 1
+
+    try:
+        callback_type = ctypes.WINFUNCTYPE(
+            ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_void_p,
+        )(_callback)
+        user32.EnumDisplayMonitors(None, None, callback_type, 0)
+    except Exception:
+        pass
+    found.sort(key=lambda d: (not d["primary"], d["x"], d["y"]))
+    displays = []
+    for i, d in enumerate(found):
+        d["index"] = i
+        d["name"] = f"Display {i + 1}" + (" (Primary)" if d["primary"] else "")
+        displays.append({
+            "index": d["index"],
+            "name": d["name"],
+            "x": d["x"],
+            "y": d["y"],
+            "width": d["width"],
+            "height": d["height"],
+            "primary": d["primary"],
+        })
+    return displays
+
+
+def _virtual_desktop(displays):
+    left = min(d["x"] for d in displays)
+    top = min(d["y"] for d in displays)
+    right = max(d["x"] + d["width"] for d in displays)
+    bottom = max(d["y"] + d["height"] for d in displays)
+    return left, top, right - left, bottom - top
+
+
+# --------------------------------------------------------------------------
 # Screenshot
 # --------------------------------------------------------------------------
 
-def capture_screenshot():
-    """Captures the primary display and returns (image_bytes, content_type)."""
+def capture_screenshot(display_index=0):
+    """Captures one display (0-based index) and returns (image_bytes, content_type)."""
     if IS_WINDOWS:
+        displays = list_displays()
+        chosen = None
+        try:
+            wanted = int(display_index)
+        except (TypeError, ValueError):
+            wanted = 0
+        for d in displays:
+            if d["index"] == wanted:
+                chosen = d
+                break
+        if chosen is None and displays:
+            chosen = displays[0]
+        if chosen is not None:
+            x, y = chosen["x"], chosen["y"]
+            w, h = chosen["width"], chosen["height"]
+        else:
+            x = y = 0
+            w, h = screen_size()
+        if w <= 0 or h <= 0:
+            raise RuntimeError("could not read the display size")
         script = (
             "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
-            "$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;"
-            "$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
+            f"$bmp=New-Object System.Drawing.Bitmap {w},{h};"
             "$g=[System.Drawing.Graphics]::FromImage($bmp);"
-            "$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);"
+            f"$g.CopyFromScreen({x},{y},0,0,(New-Object System.Drawing.Size {w},{h}));"
             "$ms=New-Object System.IO.MemoryStream;"
             "$bmp.Save($ms,[System.Drawing.Imaging.ImageFormat]::Jpeg);"
             "[Convert]::ToBase64String($ms.ToArray())"
@@ -694,9 +921,19 @@ MOUSEEVENTF_LEFTUP = 0x0004
 MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
 WHEEL_DELTA = 120
 
 _mouse_lock = threading.Lock()
+
+
+def screen_size():
+    """Primary display size in pixels (0, 0 when unknown)."""
+    if IS_WINDOWS:
+        user32 = ctypes.windll.user32
+        return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    return 0, 0
 
 
 def _mouse_event(flags, dx=0, dy=0, data=0):
@@ -732,6 +969,49 @@ def mouse_click(button="left"):
     return f"{button} click"
 
 
+def mouse_move_to(x, y, click=True, button="left"):
+    """Moves the cursor to an absolute desktop pixel and optionally clicks.
+
+    Coordinates are in the virtual desktop's pixel space, so they work on any
+    display in a multi-monitor setup.
+    """
+    if not IS_WINDOWS:
+        raise RuntimeError("mouse control is only implemented on Windows")
+    displays = list_displays()
+    flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
+    if displays:
+        left, top, width, height = _virtual_desktop(displays)
+        if len(displays) > 1:
+            flags |= MOUSEEVENTF_VIRTUALDESK
+    else:
+        width, height = screen_size()
+        left = top = 0
+    if width <= 0 or height <= 0:
+        raise RuntimeError("could not read the screen size")
+    px = max(left, min(int(round(float(x))), left + width - 1))
+    py = max(top, min(int(round(float(y))), top + height - 1))
+    # mouse_event absolute coordinates run 0..65535 across the mapped desktop.
+    abs_x = int(round((px - left) * 65535 / max(1, width - 1)))
+    abs_y = int(round((py - top) * 65535 / max(1, height - 1)))
+    if click:
+        if button == "right":
+            down, up = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
+        elif button in ("left", None, ""):
+            down, up = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
+        else:
+            raise RuntimeError(f"unsupported button '{button}'")
+    else:
+        down = up = None
+    with _mouse_lock:
+        _mouse_event(flags, abs_x, abs_y)
+        if down is not None:
+            time.sleep(0.02)
+            _mouse_event(down)
+            time.sleep(0.02)
+            _mouse_event(up)
+    return f"moved to {px},{py}" + (f" and {button} clicked" if down is not None else "")
+
+
 def mouse_scroll(amount):
     """Scrolls by wheel notches: positive scrolls up (away from the user)."""
     if not IS_WINDOWS:
@@ -755,6 +1035,12 @@ def run_mouse_command(data):
         return mouse_click(data.get("button", "left"))
     if command == "scroll":
         return mouse_scroll(data.get("dy", 0))
+    if command == "move_to":
+        return mouse_move_to(
+            data.get("x", 0), data.get("y", 0),
+            click=bool(data.get("click", True)),
+            button=data.get("button", "left"),
+        )
     raise RuntimeError(f"unknown mouse command '{command}'")
 
 
@@ -910,6 +1196,580 @@ def run_keyboard_command(data):
 
 
 # --------------------------------------------------------------------------
+# Volume (Windows CoreAudio)
+# --------------------------------------------------------------------------
+
+AUDIO_SCRIPT = r'''
+$ErrorActionPreference = "Stop"
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class PCAudio {
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    private class MMDeviceEnumeratorComObject { }
+
+    [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDeviceEnumerator {
+        int NotImpl1();
+        int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+    }
+
+    [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDevice {
+        int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    }
+
+    [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioEndpointVolume {
+        int RegisterControlChangeNotify(IntPtr pNotify);
+        int UnregisterControlChangeNotify(IntPtr pNotify);
+        int GetChannelCount(out uint pnChannelCount);
+        int SetMasterVolumeLevel(float fLevelDB, Guid pguidEventContext);
+        int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
+        int GetMasterVolumeLevel(out float pfLevelDB);
+        int GetMasterVolumeLevelScalar(out float pfLevel);
+    }
+
+    private static IAudioEndpointVolume Volume() {
+        var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+        IMMDevice device;
+        Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(0, 1, out device));
+        Guid iid = typeof(IAudioEndpointVolume).GUID;
+        object o;
+        Marshal.ThrowExceptionForHR(device.Activate(ref iid, 23, IntPtr.Zero, out o));
+        return (IAudioEndpointVolume)o;
+    }
+
+    public static float Get() {
+        float level;
+        Marshal.ThrowExceptionForHR(Volume().GetMasterVolumeLevelScalar(out level));
+        return level;
+    }
+
+    public static void Set(float level) {
+        Marshal.ThrowExceptionForHR(Volume().SetMasterVolumeLevelScalar(level, Guid.Empty));
+    }
+}
+"@
+function Send-Reply([string]$text) {
+    [Console]::Out.WriteLine($text)
+    [Console]::Out.Flush()
+}
+Send-Reply "READY"
+while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($line -eq $null) { break }
+    $line = $line.Trim()
+    if ($line -eq "") { continue }
+    try {
+        if ($line -eq "get") {
+            $value = [PCAudio]::Get()
+            Send-Reply ("OK " + $value.ToString([System.Globalization.CultureInfo]::InvariantCulture))
+        }
+        elseif ($line.StartsWith("set ")) {
+            $arg = [single]::Parse($line.Substring(4), [System.Globalization.CultureInfo]::InvariantCulture)
+            [PCAudio]::Set($arg)
+            Send-Reply "OK"
+        }
+        else {
+            Send-Reply "ERR unknown command"
+        }
+    }
+    catch {
+        Send-Reply ("ERR " + $_.Exception.Message)
+    }
+}
+'''
+
+
+BRIGHTNESS_SCRIPT = r'''
+$ErrorActionPreference = "Stop"
+function Send-Reply([string]$text) {
+    [Console]::Out.WriteLine($text)
+    [Console]::Out.Flush()
+}
+Send-Reply "READY"
+while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($line -eq $null) { break }
+    $line = $line.Trim()
+    if ($line -eq "") { continue }
+    try {
+        $monitor = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1
+        if ($null -eq $monitor) {
+            Send-Reply "NONE"
+            continue
+        }
+        if ($line -eq "get") {
+            Send-Reply ("OK " + [int]$monitor.CurrentBrightness)
+        }
+        elseif ($line.StartsWith("set ")) {
+            $percent = [int]$line.Substring(4)
+            $methods = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1
+            if ($null -eq $methods) {
+                Send-Reply "NONE"
+                continue
+            }
+            Invoke-CimMethod -InputObject $methods -MethodName WmiSetBrightness -Arguments @{ Timeout = 1; Brightness = $percent } | Out-Null
+            Send-Reply "OK"
+        }
+        else {
+            Send-Reply "ERR unknown command"
+        }
+    }
+    catch {
+        if ($line -eq "get") {
+            Send-Reply "NONE"
+        }
+        else {
+            Send-Reply ("ERR " + $_.Exception.Message)
+        }
+    }
+}
+'''
+
+
+class PowerShellBridge:
+    """Runs a long-lived PowerShell helper script that answers line commands.
+
+    The script prints "READY" when started, then one reply per stdin line:
+    "OK", "OK <value>", "NONE" or "ERR <message>".
+    """
+
+    def __init__(self, script, name):
+        self._script = script
+        self._name = name
+        self._lock = threading.Lock()
+        self._proc = None
+        self._script_path = None
+
+    def _start(self):
+        if not IS_WINDOWS:
+            raise RuntimeError(f"{self._name} control is only implemented on Windows")
+        if self._script_path is None:
+            fd, path = tempfile.mkstemp(prefix=f"pc-commander-{self._name}-", suffix=".ps1")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(self._script)
+            self._script_path = path
+        self._proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", self._script_path],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        ready = self._proc.stdout.readline().strip()
+        if ready != "READY":
+            self._kill()
+            raise RuntimeError(f"the {self._name} helper did not start")
+
+    def _kill(self):
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def _command(self, line):
+        """Sends one command and returns its reply, or None for "NONE"."""
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None:
+                self._start()
+            try:
+                self._proc.stdin.write(line + "\n")
+                self._proc.stdin.flush()
+                reply = self._proc.stdout.readline()
+            except Exception as e:
+                self._kill()
+                raise RuntimeError(f"the {self._name} helper failed: {e}")
+            if not reply:
+                self._kill()
+                raise RuntimeError(f"the {self._name} helper stopped")
+            reply = reply.strip()
+            if reply == "NONE":
+                return None
+            if reply.startswith("ERR "):
+                raise RuntimeError(reply[4:])
+            if not reply.startswith("OK"):
+                raise RuntimeError(f"unexpected reply from the {self._name} helper")
+            return reply[2:].strip() if reply.startswith("OK ") else ""
+
+
+class AudioBridge(PowerShellBridge):
+    """Master output volume via Windows CoreAudio."""
+
+    def __init__(self):
+        super().__init__(AUDIO_SCRIPT, "audio")
+
+    def get_volume(self):
+        reply = self._command("get")
+        if reply is None:
+            raise RuntimeError("could not read the volume")
+        try:
+            return int(round(float(reply) * 100))
+        except (TypeError, ValueError):
+            raise RuntimeError("could not read the volume")
+
+    def set_volume(self, percent):
+        try:
+            percent = int(round(float(percent)))
+        except (TypeError, ValueError):
+            raise RuntimeError("invalid volume")
+        percent = max(0, min(percent, 100))
+        self._command("set " + str(percent / 100))
+        return percent
+
+
+class BrightnessUnavailable(RuntimeError):
+    pass
+
+
+class BrightnessBridge(PowerShellBridge):
+    """Built-in display brightness via WMI; a desktop has no adjustable display."""
+
+    def __init__(self):
+        super().__init__(BRIGHTNESS_SCRIPT, "brightness")
+
+    def get_brightness(self):
+        """Returns 0-100, or None when the PC has no adjustable display."""
+        reply = self._command("get")
+        if reply is None:
+            return None
+        try:
+            return max(0, min(int(round(float(reply))), 100))
+        except (TypeError, ValueError):
+            raise RuntimeError("could not read the brightness")
+
+    def set_brightness(self, percent):
+        try:
+            percent = int(round(float(percent)))
+        except (TypeError, ValueError):
+            raise RuntimeError("invalid brightness")
+        percent = max(0, min(percent, 100))
+        reply = self._command("set " + str(percent))
+        if reply is None:
+            raise BrightnessUnavailable("this PC has no adjustable display")
+        return percent
+
+
+# --------------------------------------------------------------------------
+# Clipboard
+# --------------------------------------------------------------------------
+
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+_clipboard_lock = threading.Lock()
+
+
+def _clipboard_api():
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalFree.restype = ctypes.c_void_p
+    kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    user32.GetClipboardData.argtypes = [ctypes.c_uint]
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    return user32, kernel32
+
+
+def _open_clipboard(user32):
+    for _ in range(20):
+        if user32.OpenClipboard(None):
+            return
+        time.sleep(0.05)
+    raise RuntimeError("the clipboard is busy, try again")
+
+
+def read_clipboard():
+    """Returns the text currently on the Windows clipboard."""
+    if not IS_WINDOWS:
+        raise RuntimeError("the clipboard is only implemented on Windows")
+    user32, kernel32 = _clipboard_api()
+    with _clipboard_lock:
+        _open_clipboard(user32)
+        try:
+            handle = user32.GetClipboardData(CF_UNICODETEXT)
+            if not handle:
+                return ""
+            ptr = kernel32.GlobalLock(handle)
+            if not ptr:
+                return ""
+            try:
+                return ctypes.wstring_at(ptr)
+            finally:
+                kernel32.GlobalUnlock(handle)
+        finally:
+            user32.CloseClipboard()
+
+
+def write_clipboard(text):
+    """Puts text onto the Windows clipboard."""
+    if not IS_WINDOWS:
+        raise RuntimeError("the clipboard is only implemented on Windows")
+    if not isinstance(text, str):
+        raise RuntimeError("text must be a string")
+    if len(text) > 100_000:
+        raise RuntimeError("text is too long (max 100000 characters)")
+    user32, kernel32 = _clipboard_api()
+    buffer = ctypes.create_unicode_buffer(text)
+    size = ctypes.sizeof(buffer)
+    with _clipboard_lock:
+        handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, size)
+        if not handle:
+            raise RuntimeError("could not allocate clipboard memory")
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            kernel32.GlobalFree(handle)
+            raise RuntimeError("could not lock clipboard memory")
+        ctypes.memmove(ptr, buffer, size)
+        kernel32.GlobalUnlock(handle)
+        try:
+            _open_clipboard(user32)
+        except Exception:
+            kernel32.GlobalFree(handle)
+            raise
+        try:
+            user32.EmptyClipboard()
+            if not user32.SetClipboardData(CF_UNICODETEXT, handle):
+                raise RuntimeError("could not set the clipboard")
+            handle = None  # the clipboard owns the memory now
+        finally:
+            user32.CloseClipboard()
+            if handle:
+                kernel32.GlobalFree(handle)
+    return f"copied {len(text)} characters"
+
+
+class ClipboardHistory:
+    """Remembers recent clipboard texts, newest first, without duplicates."""
+
+    def __init__(self, limit=20):
+        self._lock = threading.Lock()
+        self._limit = limit
+        self._entries = []
+        self._next_id = 1
+
+    def add(self, text, source):
+        if not isinstance(text, str) or not text.strip():
+            return
+        with self._lock:
+            self._entries = [e for e in self._entries if e["text"] != text]
+            self._entries.insert(0, {
+                "id": self._next_id,
+                "text": text,
+                "time": time.time(),
+                "source": source,
+            })
+            self._next_id += 1
+            del self._entries[self._limit:]
+
+    def recent(self, limit=None):
+        try:
+            limit = int(limit) if limit is not None else self._limit
+        except (TypeError, ValueError):
+            limit = self._limit
+        limit = max(1, min(limit, self._limit))
+        with self._lock:
+            return [dict(e) for e in self._entries[:limit]]
+
+
+# --------------------------------------------------------------------------
+# Startup apps
+# --------------------------------------------------------------------------
+
+APPROVED_ENABLED = bytes([2]) + b"\x00" * 11
+APPROVED_DISABLED = bytes([3]) + b"\x00" * 11
+_APPROVED_BASE = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved"
+
+_RUN_SOURCES = [
+    ("hkcu-run", "HKCU", r"Software\Microsoft\Windows\CurrentVersion\Run", "Run"),
+    ("hklm-run", "HKLM", r"Software\Microsoft\Windows\CurrentVersion\Run", "Run"),
+    ("hklm-run32", "HKLM", r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "Run32"),
+]
+
+
+def _startup_folders():
+    appdata = os.environ.get("APPDATA", "")
+    programdata = os.environ.get("PROGRAMDATA", "")
+    return [
+        ("user-startup", "HKCU",
+         os.path.join(appdata, r"Microsoft\Windows\Start Menu\Programs\Startup")),
+        ("common-startup", "HKLM",
+         os.path.join(programdata, r"Microsoft\Windows\Start Menu\Programs\Startup")),
+    ]
+
+
+def _hive_handle(name):
+    return winreg.HKEY_CURRENT_USER if name == "HKCU" else winreg.HKEY_LOCAL_MACHINE
+
+
+def _read_approved(hive, subkey, name):
+    """True when approved-enabled, False when approved-disabled, None if unset."""
+    try:
+        with winreg.OpenKey(_hive_handle(hive), subkey) as key:
+            data, _ = winreg.QueryValueEx(key, name)
+    except OSError:
+        return None
+    if isinstance(data, bytes) and data:
+        return data[0] < 3
+    return None
+
+
+def _write_approved(hive, subkey, name, enabled):
+    with winreg.CreateKey(_hive_handle(hive), subkey) as key:
+        winreg.SetValueEx(
+            key, name, 0, winreg.REG_BINARY,
+            APPROVED_ENABLED if enabled else APPROVED_DISABLED,
+        )
+
+
+def startup_entries():
+    """Lists the programs Windows starts at login, with their enabled state."""
+    if not IS_WINDOWS or winreg is None:
+        raise RuntimeError("startup apps are only implemented on Windows")
+    entries = []
+    for eid, hive, path, approved_sub in _RUN_SOURCES:
+        approved = _APPROVED_BASE + "\\" + approved_sub
+        try:
+            with winreg.OpenKey(_hive_handle(hive), path) as key:
+                index = 0
+                while True:
+                    try:
+                        name, value, _ = winreg.EnumValue(key, index)
+                    except OSError:
+                        break
+                    index += 1
+                    state = _read_approved(hive, approved, name)
+                    entries.append({
+                        "id": f"{eid}:{name}",
+                        "name": name,
+                        "command": str(value),
+                        "location": approved_sub,
+                        "source": "user" if hive == "HKCU" else "machine",
+                        "enabled": True if state is None else state,
+                    })
+        except OSError:
+            continue
+
+    approved = _APPROVED_BASE + r"\StartupFolder"
+    for fid, hive, folder in _startup_folders():
+        if not folder or not os.path.isdir(folder):
+            continue
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            full = os.path.join(folder, name)
+            if name.lower() == "desktop.ini" or not os.path.isfile(full):
+                continue
+            state = _read_approved(hive, approved, name)
+            entries.append({
+                "id": f"{fid}:{name}",
+                "name": os.path.splitext(name)[0],
+                "command": full,
+                "location": "StartupFolder",
+                "source": "user" if hive == "HKCU" else "machine",
+                "enabled": True if state is None else state,
+            })
+
+    entries.sort(key=lambda e: e["name"].lower())
+    return entries
+
+
+def set_startup_enabled(entry_id, enabled):
+    """Enables or disables one startup entry through the StartupApproved keys."""
+    if not IS_WINDOWS or winreg is None:
+        raise RuntimeError("startup apps are only implemented on Windows")
+    entry_id = str(entry_id or "")
+    if ":" not in entry_id:
+        raise RuntimeError("invalid startup entry")
+    source_id, name = entry_id.split(":", 1)
+    enabled = bool(enabled)
+
+    for eid, hive, path, approved_sub in _RUN_SOURCES:
+        if eid != source_id:
+            continue
+        exists = False
+        try:
+            with winreg.OpenKey(_hive_handle(hive), path) as key:
+                winreg.QueryValueEx(key, name)
+                exists = True
+        except OSError:
+            exists = False
+        if not exists:
+            raise RuntimeError("that startup entry no longer exists")
+        approved = _APPROVED_BASE + "\\" + approved_sub
+        try:
+            _write_approved(hive, approved, name, enabled)
+        except PermissionError:
+            raise RuntimeError("run the agent as administrator to change this startup item")
+        except OSError as e:
+            raise RuntimeError(str(e))
+        return enabled
+
+    for fid, hive, folder in _startup_folders():
+        if fid != source_id:
+            continue
+        if not os.path.isfile(os.path.join(folder, name)):
+            raise RuntimeError("that startup entry no longer exists")
+        approved = _APPROVED_BASE + r"\StartupFolder"
+        try:
+            _write_approved(hive, approved, name, enabled)
+        except PermissionError:
+            raise RuntimeError("run the agent as administrator to change this startup item")
+        except OSError as e:
+            raise RuntimeError(str(e))
+        return enabled
+
+    raise RuntimeError("that startup entry was not found")
+
+
+# --------------------------------------------------------------------------
+# Recycle Bin
+# --------------------------------------------------------------------------
+
+class _SHQUERYRBINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_uint32),
+        ("i64Size", ctypes.c_int64),
+        ("i64NumItems", ctypes.c_int64),
+    ]
+
+
+SHERB_NOCONFIRMATION = 0x00000001
+SHERB_NOPROGRESSUI = 0x00000002
+SHERB_NOSOUND = 0x00000004
+
+
+def empty_recycle_bin():
+    """Empties the Recycle Bin and returns (items_removed, bytes_freed)."""
+    if not IS_WINDOWS:
+        raise RuntimeError("the Recycle Bin is only implemented on Windows")
+    info = _SHQUERYRBINFO()
+    info.cbSize = ctypes.sizeof(_SHQUERYRBINFO)
+    if ctypes.windll.shell32.SHQueryRecycleBinW(None, ctypes.byref(info)) != 0:
+        raise RuntimeError("could not read the Recycle Bin")
+    count = int(info.i64NumItems)
+    size = int(info.i64Size)
+    if count <= 0:
+        return 0, 0
+    flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND
+    if ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, flags) != 0:
+        raise RuntimeError("could not empty the Recycle Bin")
+    return count, size
+
+
+# --------------------------------------------------------------------------
 # Files
 # --------------------------------------------------------------------------
 
@@ -982,6 +1842,224 @@ def read_file_for_download(path):
         raise RuntimeError("not a file")
     with open(real, "rb") as f:
         return f.read(), os.path.basename(real)
+
+
+TEXT_PREVIEW_MAX_BYTES = 256 * 1024
+
+
+def preview_text_file(path, max_bytes=TEXT_PREVIEW_MAX_BYTES):
+    """Returns the start of a text file, capped so the phone never pulls it whole."""
+    real = _allowed_real_path(path)
+    if not os.path.isfile(real):
+        raise RuntimeError("not a file")
+    try:
+        max_bytes = int(max_bytes)
+    except (TypeError, ValueError):
+        max_bytes = TEXT_PREVIEW_MAX_BYTES
+    max_bytes = max(1, min(max_bytes, TEXT_PREVIEW_MAX_BYTES))
+    size = os.path.getsize(real)
+    with open(real, "rb") as f:
+        raw = f.read(max_bytes)
+    if b"\x00" in raw[:4096]:
+        raise RuntimeError("that file is not text")
+    return {
+        "name": os.path.basename(real),
+        "size": size,
+        "truncated": size > len(raw),
+        "text": raw.decode("utf-8", errors="replace"),
+    }
+
+
+def rename_entry(path, new_name):
+    """Renames a file or folder inside the configured file roots."""
+    real = _allowed_real_path(path)
+    if not os.path.exists(real):
+        raise RuntimeError("that file or folder no longer exists")
+    clean = _clean_upload_name(new_name)
+    current = os.path.basename(real)
+    if clean == current:
+        return {"name": current, "path": real}
+    parent = os.path.dirname(real)
+    target = os.path.join(parent, clean)
+    if not _within_any_root(target):
+        raise PermissionError("that path is outside the configured file roots")
+    if any(os.path.normcase(real) == os.path.normcase(r) for r in _file_roots()):
+        raise RuntimeError("a configured file root can't be renamed")
+    if os.path.exists(target) and os.path.normcase(target) != os.path.normcase(real):
+        raise RuntimeError(f"an item named '{clean}' already exists in that folder")
+    try:
+        os.rename(real, target)
+    except OSError as e:
+        raise RuntimeError(str(e))
+    return {"name": clean, "path": target}
+
+
+def create_folder(path, name):
+    """Creates a new folder inside a folder under the configured file roots."""
+    parent = _allowed_real_path(path)
+    if not os.path.isdir(parent):
+        raise RuntimeError("the destination is not a folder")
+    clean = _clean_upload_name(name)
+    target = os.path.join(parent, clean)
+    if not _within_any_root(target):
+        raise PermissionError("that path is outside the configured file roots")
+    if os.path.exists(target):
+        raise RuntimeError(f"an item named '{clean}' already exists in that folder")
+    try:
+        os.mkdir(target)
+    except OSError as e:
+        raise RuntimeError(str(e))
+    return {"name": clean, "path": target, "folder": parent}
+
+
+def move_entry(path, destination):
+    """Moves a file or folder into another folder inside the file roots."""
+    real = _allowed_real_path(path)
+    if not os.path.exists(real):
+        raise RuntimeError("that file or folder no longer exists")
+    dest = _allowed_real_path(destination)
+    if not os.path.isdir(dest):
+        raise RuntimeError("the chosen destination is not a folder")
+    if any(os.path.normcase(real) == os.path.normcase(r) for r in _file_roots()):
+        raise RuntimeError("a configured file root can't be moved")
+    name = os.path.basename(real)
+    if os.path.normcase(os.path.dirname(real)) == os.path.normcase(dest):
+        raise RuntimeError("that item is already in that folder")
+    if os.path.isdir(real):
+        dest_key = os.path.normcase(dest).rstrip(os.sep)
+        src_key = os.path.normcase(real).rstrip(os.sep)
+        if dest_key == src_key or dest_key.startswith(src_key + os.sep):
+            raise RuntimeError("a folder can't be moved inside itself")
+    target = os.path.join(dest, name)
+    if not _within_any_root(target):
+        raise PermissionError("that path is outside the configured file roots")
+    if os.path.exists(target) and os.path.normcase(target) != os.path.normcase(real):
+        raise RuntimeError(f"an item named '{name}' already exists in that folder")
+    try:
+        try:
+            os.rename(real, target)
+        except OSError:
+            # Different drives can't be renamed; shutil.move copies then removes.
+            shutil.move(real, target)
+    except OSError as e:
+        raise RuntimeError(str(e))
+    return {"name": name, "path": target, "folder": dest}
+
+
+def delete_entry(path):
+    """Deletes a file or folder inside the configured file roots."""
+    real = _allowed_real_path(path)
+    if not os.path.exists(real):
+        raise RuntimeError("that file or folder no longer exists")
+    if any(os.path.normcase(real) == os.path.normcase(r) for r in _file_roots()):
+        raise RuntimeError("a configured file root can't be deleted")
+    name = os.path.basename(real)
+    is_dir = os.path.isdir(real)
+    try:
+        if is_dir:
+            shutil.rmtree(real)
+        else:
+            os.remove(real)
+    except OSError as e:
+        raise RuntimeError(str(e))
+    return {"name": name, "path": real, "is_dir": is_dir}
+
+
+SEARCH_RESULT_CAP = 200
+SEARCH_MAX_ENTRIES = 60_000
+SEARCH_MAX_SECONDS = 10.0
+
+
+def search_files(query, limit=50):
+    """Finds files and folders whose name contains query, under the file roots."""
+    query = (query or "").strip()
+    if not query:
+        raise RuntimeError("a search query is required")
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 50
+    limit = max(1, min(limit, SEARCH_RESULT_CAP))
+    needle = query.lower()
+    started = time.monotonic()
+    visited = 0
+    items = []
+    truncated = False
+
+    for root in _file_roots():
+        if truncated:
+            break
+        if not os.path.isdir(root):
+            continue
+        for current, dirs, files in os.walk(root, followlinks=False):
+            visited += len(dirs) + len(files)
+            if visited > SEARCH_MAX_ENTRIES or time.monotonic() - started > SEARCH_MAX_SECONDS:
+                truncated = True
+                break
+            for name, is_dir in [(d, True) for d in dirs] + [(f, False) for f in files]:
+                if needle not in name.lower():
+                    continue
+                path = os.path.join(current, name)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    st = None
+                items.append({
+                    "name": name,
+                    "path": path,
+                    "folder": current,
+                    "is_dir": is_dir,
+                    "size": 0 if is_dir or st is None else st.st_size,
+                    "modified": st.st_mtime if st is not None else 0.0,
+                })
+                if len(items) >= limit:
+                    truncated = True
+                    break
+            if truncated:
+                break
+
+    items.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
+    return {"query": query, "items": items, "truncated": truncated}
+
+
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+_BAD_FILENAME_CHARS = set('<>:"|?*')
+
+
+def _clean_upload_name(name):
+    name = os.path.basename((name or "").replace("\\", "/").strip())
+    if not name or name in (".", ".."):
+        raise RuntimeError("a file name is required")
+    if len(name) > 200:
+        raise RuntimeError("the file name is too long")
+    if any(ch in _BAD_FILENAME_CHARS or ord(ch) < 32 for ch in name):
+        raise RuntimeError("the file name contains characters that are not allowed")
+    return name
+
+
+def save_upload(folder, name, body):
+    """Writes an uploaded file into a folder inside the configured file roots."""
+    clean = _clean_upload_name(name)
+    root = _allowed_real_path(folder or "")
+    if not os.path.isdir(root):
+        raise RuntimeError("not a folder")
+    target = os.path.join(root, clean)
+    if not _within_any_root(target):
+        raise PermissionError("that path is outside the configured file roots")
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(dir=root, prefix=".pc-upload-", suffix=".part")
+        with os.fdopen(fd, "wb") as f:
+            f.write(body)
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+    return {"name": clean, "path": target, "size": len(body)}
 
 
 # --------------------------------------------------------------------------
@@ -1153,13 +2231,197 @@ def update_shortcut(data):
 
 
 # --------------------------------------------------------------------------
+# Keep awake
+# --------------------------------------------------------------------------
+
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+
+
+class KeepAwake:
+    """Keeps the PC out of sleep while enabled.
+
+    SetThreadExecutionState applies to the calling thread, so the state is held
+    on a dedicated thread for as long as the toggle is on and released when it
+    is switched off or the agent exits.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._event = None
+        self._active = False
+        self._since = None
+
+    def set(self, on):
+        if not IS_WINDOWS:
+            raise RuntimeError("keep-awake is only implemented on Windows")
+        with self._lock:
+            if on and not self._active:
+                event = threading.Event()
+                self._event = event
+                self._active = True
+                self._since = time.time()
+                threading.Thread(target=self._hold, args=(event,), daemon=True).start()
+            elif not on and self._active:
+                event = self._event
+                self._event = None
+                self._active = False
+                self._since = None
+                if event is not None:
+                    event.set()
+        return self.status()
+
+    def _hold(self, event):
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(
+                ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        except Exception as e:
+            print(f"[keep-awake] could not keep the PC awake: {e}")
+            with self._lock:
+                if self._event is event:
+                    self._event = None
+                    self._active = False
+                    self._since = None
+            return
+        event.wait()
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+        except Exception:
+            pass
+
+    def status(self):
+        with self._lock:
+            return {"active": self._active, "since": self._since}
+
+
+# --------------------------------------------------------------------------
+# Activity log
+# --------------------------------------------------------------------------
+
+class ActivityLog:
+    """Recent actions taken from the phone, kept in memory (oldest first)."""
+
+    def __init__(self, limit=100):
+        self._lock = threading.Lock()
+        self._limit = limit
+        self._entries = []
+        self._next_id = 1
+
+    def record(self, action, ok, detail=None):
+        now = time.time()
+        with self._lock:
+            last = self._entries[-1] if self._entries else None
+            if (last is not None and last["action"] == action
+                    and last["ok"] == bool(ok) and now - last["time"] < 3.0):
+                # Repeated identical actions (a drag, held-down keys) collapse
+                # into one row instead of flooding the log.
+                last["time"] = now
+                last["detail"] = detail
+                return
+            self._entries.append({
+                "id": self._next_id,
+                "time": now,
+                "action": action,
+                "ok": bool(ok),
+                "detail": detail,
+            })
+            self._next_id += 1
+            if len(self._entries) > self._limit:
+                del self._entries[:-self._limit]
+
+    def recent(self, limit=50):
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = 50
+        limit = max(1, min(limit, self._limit))
+        with self._lock:
+            items = list(self._entries[-limit:])
+        items.reverse()  # newest first
+        return items
+
+
+def _activity_label(path, data):
+    """A short description of the action a POST carries, for the activity log."""
+    if path == "/api/action":
+        return str(data.get("action") or "action")
+    if path == "/api/processes/kill":
+        name = data.get("name")
+        pid = data.get("pid")
+        return f"end process {name} ({pid})" if name else f"end process {pid}"
+    if path == "/api/mouse":
+        command = str(data.get("command", ""))
+        if command == "click":
+            return f"{data.get('button') or 'left'} click"
+        if command == "scroll":
+            return "scroll"
+        if command == "move":
+            return "move cursor"
+        if command == "move_to":
+            return "click on screen" if data.get("click", True) else "move cursor"
+        return "mouse"
+    if path == "/api/keyboard":
+        command = str(data.get("command", ""))
+        if command == "text":
+            return "type text"
+        if command == "key":
+            mods = [str(m).lower() for m in (data.get("modifiers") or [])]
+            return "press " + "+".join(mods + [str(data.get("key", ""))])
+        return "keyboard"
+    if path == "/api/timer":
+        return (f"{data.get('action', '')} timer").strip()
+    if path == "/api/timer/cancel":
+        return "cancel timer"
+    if path == "/api/awake":
+        return "keep awake on" if data.get("on") else "keep awake off"
+    if path == "/api/clipboard":
+        return "send to PC clipboard"
+    if path == "/api/volume":
+        return f"set volume to {data.get('volume', '')}%"
+    if path == "/api/brightness":
+        return f"set brightness to {data.get('brightness', '')}%"
+    if path == "/api/startup":
+        name = str(data.get("id", "")).split(":", 1)[-1]
+        return f"{'enable' if data.get('enabled') else 'disable'} startup {name}".strip()
+    if path == "/api/recycle-bin/empty":
+        return "empty the Recycle Bin"
+    if path == "/api/files/rename":
+        old = os.path.basename(str(data.get("path") or ""))
+        return f"rename {old} to {data.get('name', '')}".strip()
+    if path == "/api/files/delete":
+        return f"delete {os.path.basename(str(data.get('path') or ''))}".strip()
+    if path == "/api/files/move":
+        source = os.path.basename(str(data.get("path") or "").replace("\\", "/").rstrip("/"))
+        folder = os.path.basename(str(data.get("destination") or "").replace("\\", "/").rstrip("/"))
+        return f"move {source} to {folder}".strip()
+    if path == "/api/files/mkdir":
+        return f"create folder {data.get('name', '')}".strip()
+    if path == "/api/torrents/control":
+        action = str(data.get("action", "")).strip().lower()
+        short = str(data.get("hash", ""))[:8]
+        return f"{action} torrent {short}".strip()
+    if path == "/api/shortcuts":
+        op = str(data.get("op", "")).strip().lower()
+        kind = str(data.get("kind", "")).strip().lower()
+        name = data.get("new_name") or data.get("name") or data.get("old_name") or ""
+        return f"{op} {kind} {name}".strip()
+    return None
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
 CFG = load_config()
 STATS = StatsCollector()
+GPU = GpuMonitor()
 DOWNLOADS = DownloadsMonitor(CFG)
 TIMER = SleepTimer()
+AWAKE = KeepAwake()
+ACTIVITY = ActivityLog()
+VOLUME = AudioBridge()
+BRIGHTNESS = BrightnessBridge()
+CLIPHIST = ClipboardHistory()
 
 
 def _json_bytes(payload):
@@ -1187,16 +2449,61 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_file(self, code, body, name):
-        self.send_response(code)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header(
-            "Content-Disposition",
-            "attachment; filename*=UTF-8''" + urllib.parse.quote(name),
-        )
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+    def _send_download(self, requested):
+        """Streams a file inside the file roots, honoring a Range header so
+        media players can seek while streaming."""
+        real = _allowed_real_path(requested)
+        if not os.path.isfile(real):
+            raise RuntimeError("not a file")
+        size = os.path.getsize(real)
+        name = os.path.basename(real)
+        start, end = 0, max(size - 1, 0)
+        partial = False
+        header = self.headers.get("Range")
+        if header and header.startswith("bytes="):
+            spec = header[6:].split(",")[0].strip()
+            first, _, last = spec.partition("-")
+            try:
+                if first == "":
+                    length = int(last)
+                    start = max(0, size - length)
+                else:
+                    start = int(first)
+                    if last:
+                        end = min(int(last), size - 1)
+            except ValueError:
+                start, end = 0, max(size - 1, 0)
+            if start > end or start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            partial = True
+        length = max(0, end - start + 1)
+        with open(real, "rb") as f:
+            self.send_response(206 if partial else 200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header(
+                "Content-Disposition",
+                "attachment; filename*=UTF-8''" + urllib.parse.quote(name),
+            )
+            if partial:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(length))
+            self.end_headers()
+            f.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = f.read(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                try:
+                    self.wfile.write(chunk)
+                except Exception:
+                    return
+                remaining -= len(chunk)
 
     def _handle_files(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -1206,8 +2513,14 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/files":
                 self._send(200, list_directory(requested))
             elif parsed.path == "/api/files/download":
-                body, name = read_file_for_download(requested)
-                self._send_file(200, body, name)
+                self._send_download(requested)
+            elif parsed.path == "/api/files/search":
+                term = query.get("q", [""])[0]
+                limit = query.get("limit", ["50"])[0]
+                self._send(200, search_files(term, limit))
+            elif parsed.path == "/api/files/preview":
+                cap = query.get("max_bytes", [str(TEXT_PREVIEW_MAX_BYTES)])[0]
+                self._send(200, preview_text_file(requested, cap))
             else:
                 self._send(404, {"error": "not found"})
         except PermissionError as e:
@@ -1234,14 +2547,61 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, DOWNLOADS.snapshot())
         elif self.path == "/api/processes":
             self._send(200, {"processes": top_processes(), "time": time.time()})
-        elif self.path == "/api/screenshot":
+        elif self.path.startswith("/api/screenshot"):
+            parsed = urllib.parse.urlparse(self.path)
+            query = urllib.parse.parse_qs(parsed.query)
             try:
-                body, content_type = capture_screenshot()
+                display_index = int(query.get("display", ["0"])[0])
+            except ValueError:
+                display_index = 0
+            try:
+                body, content_type = capture_screenshot(display_index)
                 self._send_bytes(200, body, content_type)
+            except Exception as e:
+                self._send(500, {"error": str(e)})
+        elif self.path == "/api/displays":
+            try:
+                self._send(200, {"displays": list_displays()})
             except Exception as e:
                 self._send(500, {"error": str(e)})
         elif self.path == "/api/timer":
             self._send(200, TIMER.status())
+        elif self.path == "/api/awake":
+            self._send(200, AWAKE.status())
+        elif self.path.startswith("/api/clipboard/history"):
+            parsed = urllib.parse.urlparse(self.path)
+            query = urllib.parse.parse_qs(parsed.query)
+            self._send(200, {"items": CLIPHIST.recent(query.get("limit", ["20"])[0])})
+        elif self.path == "/api/clipboard":
+            try:
+                text = read_clipboard()
+                CLIPHIST.add(text, "fetched")
+                self._send(200, {"text": text})
+            except Exception as e:
+                self._send(500, {"error": str(e)})
+        elif self.path == "/api/volume":
+            try:
+                self._send(200, {"volume": VOLUME.get_volume()})
+            except Exception as e:
+                self._send(500, {"error": str(e)})
+        elif self.path == "/api/brightness":
+            try:
+                value = BRIGHTNESS.get_brightness()
+                self._send(200, {"available": value is not None, "brightness": value})
+            except Exception as e:
+                self._send(500, {"error": str(e)})
+        elif self.path == "/api/startup":
+            try:
+                self._send(200, {"items": startup_entries()})
+            except Exception as e:
+                self._send(500, {"error": str(e)})
+        elif self.path.startswith("/api/activity"):
+            parsed = urllib.parse.urlparse(self.path)
+            query = urllib.parse.parse_qs(parsed.query)
+            self._send(200, {
+                "items": ACTIVITY.recent(query.get("limit", ["50"])[0]),
+                "time": time.time(),
+            })
         elif self.path == "/api/shortcuts":
             self._send(200, shortcuts_snapshot())
         elif self.path == "/api/config":
@@ -1251,50 +2611,163 @@ class Handler(BaseHTTPRequestHandler):
                 "commands": sorted((CFG.get("commands") or {}).keys()),
                 "host": socket.gethostname(),
                 "mac_address": CFG.get("mac_address") or "",
+                "screen": dict(zip(("width", "height"), screen_size())),
             })
         else:
             self._send(404, {"error": "not found"})
+
+    def _handle_upload(self):
+        parsed = urllib.parse.urlparse(self.path)
+        query = urllib.parse.parse_qs(parsed.query)
+        folder = query.get("path", [""])[0]
+        name = query.get("name", [""])[0]
+        label = f"upload {os.path.basename(name)}".strip()
+        try:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length <= 0:
+                raise RuntimeError("the upload is empty")
+            if length > MAX_UPLOAD_BYTES:
+                raise RuntimeError("that file is too large (max 100 MB)")
+            body = self.rfile.read(length)
+            result = save_upload(folder, name, body)
+            message = f"saved {result['name']} ({result['size']} bytes)"
+            ACTIVITY.record(label, True, message)
+            payload = {"ok": True, "message": message}
+            payload.update(result)
+            self._send(200, payload)
+        except PermissionError as e:
+            ACTIVITY.record(label, False, str(e))
+            self._send(403, {"ok": False, "error": str(e)})
+        except Exception as e:
+            ACTIVITY.record(label, False, str(e))
+            self._send(400, {"ok": False, "error": str(e)})
+
+    def _handle_post(self, data):
+        if self.path == "/api/action":
+            message = run_action(CFG, data.get("action", ""))
+            return 200, {"ok": True, "message": message}
+        if self.path == "/api/processes/kill":
+            message = end_process(data.get("pid"), data.get("name"))
+            return 200, {"ok": True, "message": message}
+        if self.path == "/api/mouse":
+            message = run_mouse_command(data)
+            return 200, {"ok": True, "message": message}
+        if self.path == "/api/keyboard":
+            message = run_keyboard_command(data)
+            return 200, {"ok": True, "message": message}
+        if self.path == "/api/timer":
+            delay = data.get("delay_seconds", 0)
+            status = TIMER.schedule(data.get("action", ""), delay)
+            return 200, {
+                "ok": True,
+                "message": f"{status['action']} in {_describe_delay(delay)}",
+                "timer": status,
+            }
+        if self.path == "/api/timer/cancel":
+            status = TIMER.cancel()
+            return 200, {"ok": True, "message": "timer cancelled", "timer": status}
+        if self.path == "/api/awake":
+            if "on" not in data:
+                raise RuntimeError("'on' is required")
+            on = bool(data.get("on"))
+            status = AWAKE.set(on)
+            message = "keeping the PC awake" if on else "the PC can sleep again"
+            return 200, {"ok": True, "message": message, "awake": status}
+        if self.path == "/api/clipboard":
+            if "text" not in data:
+                raise RuntimeError("'text' is required")
+            message = write_clipboard(data.get("text"))
+            CLIPHIST.add(data.get("text"), "sent")
+            return 200, {"ok": True, "message": message}
+        if self.path == "/api/volume":
+            if "volume" not in data:
+                raise RuntimeError("'volume' is required")
+            percent = VOLUME.set_volume(data.get("volume"))
+            return 200, {"ok": True, "message": f"volume set to {percent}%", "volume": percent}
+        if self.path == "/api/brightness":
+            if "brightness" not in data:
+                raise RuntimeError("'brightness' is required")
+            percent = BRIGHTNESS.set_brightness(data.get("brightness"))
+            return 200, {"ok": True, "message": f"brightness set to {percent}%", "brightness": percent}
+        if self.path == "/api/startup":
+            if "id" not in data or "enabled" not in data:
+                raise RuntimeError("'id' and 'enabled' are required")
+            enabled = set_startup_enabled(data.get("id"), data.get("enabled"))
+            name = str(data.get("id")).split(":", 1)[-1]
+            word = "enabled" if enabled else "disabled"
+            return 200, {"ok": True, "message": f"{word} {name}", "enabled": enabled}
+        if self.path == "/api/recycle-bin/empty":
+            count, size = empty_recycle_bin()
+            if count <= 0:
+                return 200, {
+                    "ok": True,
+                    "message": "the Recycle Bin is already empty",
+                    "count": 0,
+                    "size": 0,
+                }
+            unit = "item" if count == 1 else "items"
+            return 200, {
+                "ok": True,
+                "message": f"removed {count} {unit} from the Recycle Bin",
+                "count": count,
+                "size": size,
+            }
+        if self.path == "/api/files/rename":
+            result = rename_entry(data.get("path", ""), data.get("name", ""))
+            payload = {"ok": True, "message": f"renamed to {result['name']}"}
+            payload.update(result)
+            return 200, payload
+        if self.path == "/api/files/delete":
+            result = delete_entry(data.get("path", ""))
+            payload = {"ok": True, "message": f"deleted {result['name']}"}
+            payload.update(result)
+            return 200, payload
+        if self.path == "/api/files/move":
+            result = move_entry(data.get("path", ""), data.get("destination", ""))
+            payload = {"ok": True, "message": f"moved {result['name']}"}
+            payload.update(result)
+            return 200, payload
+        if self.path == "/api/files/mkdir":
+            result = create_folder(data.get("path", ""), data.get("name", ""))
+            payload = {"ok": True, "message": f"created folder {result['name']}"}
+            payload.update(result)
+            return 200, payload
+        if self.path == "/api/torrents/control":
+            action = str(data.get("action", "")).strip().lower()
+            message = DOWNLOADS.control_torrent(data.get("hash", ""), action)
+            return 200, {"ok": True, "message": message}
+        if self.path == "/api/shortcuts":
+            message = update_shortcut(data)
+            payload = {"ok": True, "message": message}
+            payload.update(shortcuts_snapshot())
+            return 200, payload
+        return 404, {"error": "not found"}
 
     def do_POST(self):
         if not self._authorized():
             self._send(401, {"error": "unauthorized"})
             return
+        if self.path.startswith("/api/files/upload"):
+            self._handle_upload()
+            return
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b"{}"
+        label = None
         try:
             data = json.loads(raw.decode("utf-8") or "{}")
-            if self.path == "/api/action":
-                message = run_action(CFG, data.get("action", ""))
-                self._send(200, {"ok": True, "message": message})
-            elif self.path == "/api/processes/kill":
-                message = end_process(data.get("pid"), data.get("name"))
-                self._send(200, {"ok": True, "message": message})
-            elif self.path == "/api/mouse":
-                message = run_mouse_command(data)
-                self._send(200, {"ok": True, "message": message})
-            elif self.path == "/api/keyboard":
-                message = run_keyboard_command(data)
-                self._send(200, {"ok": True, "message": message})
-            elif self.path == "/api/timer":
-                delay = data.get("delay_seconds", 0)
-                status = TIMER.schedule(data.get("action", ""), delay)
-                self._send(200, {
-                    "ok": True,
-                    "message": f"{status['action']} in {_describe_delay(delay)}",
-                    "timer": status,
-                })
-            elif self.path == "/api/timer/cancel":
-                status = TIMER.cancel()
-                self._send(200, {"ok": True, "message": "timer cancelled", "timer": status})
-            elif self.path == "/api/shortcuts":
-                message = update_shortcut(data)
-                payload = {"ok": True, "message": message}
-                payload.update(shortcuts_snapshot())
-                self._send(200, payload)
-            else:
-                self._send(404, {"error": "not found"})
+            if not isinstance(data, dict):
+                raise RuntimeError("expected a JSON object")
+            label = _activity_label(self.path, data)
+            code, payload = self._handle_post(data)
         except Exception as e:
-            self._send(400, {"ok": False, "error": str(e)})
+            code, payload = 400, {"ok": False, "error": str(e)}
+        if label:
+            ACTIVITY.record(label, code < 300,
+                            payload.get("error") or payload.get("message"))
+        self._send(code, payload)
 
 
 def _candidate_addresses():

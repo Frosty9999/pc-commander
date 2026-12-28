@@ -4,13 +4,18 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct ControlsView: View {
     @Environment(AppState.self) private var app
     @State private var pendingConfirmation: PowerAction?
     @State private var showScreenshot = false
+    @State private var showLiveScreen = false
     @State private var showTouchpad = false
+    @State private var showEmptyBinConfirm = false
     @State private var keyText = ""
+    @State private var clipboardText = ""
+    @State private var copiedFromPC = false
     @State private var timerAction = "sleep"
     @FocusState private var keyFieldFocused: Bool
 
@@ -42,9 +47,13 @@ struct ControlsView: View {
                         }
 
                         mediaCard
+                        volumeCard
+                        brightnessCard
                         systemCard
                         timerCard
+                        awakeCard
                         inputCard
+                        clipboardCard
                         displayCard
                         if let info = app.serverInfo,
                            !info.apps.isEmpty || !info.commands.isEmpty {
@@ -63,6 +72,22 @@ struct ControlsView: View {
             }
             .navigationTitle("Controls")
             .navigationBarTitleDisplayMode(.inline)
+            .task(id: app.isReachable) {
+                if app.isReachable {
+                    await app.loadVolume()
+                    await app.loadBrightness()
+                    await app.loadClipboardHistory()
+                }
+            }
+            .onAppear {
+                if app.isReachable {
+                    Task {
+                        await app.loadVolume()
+                        await app.loadBrightness()
+                        await app.loadClipboardHistory()
+                    }
+                }
+            }
             .confirmationDialog(
                 pendingConfirmation?.title ?? "",
                 isPresented: Binding(
@@ -82,8 +107,19 @@ struct ControlsView: View {
             } message: {
                 Text(pendingConfirmation?.message ?? "")
             }
+            .alert("Empty the Recycle Bin?", isPresented: $showEmptyBinConfirm) {
+                Button("Empty", role: .destructive) {
+                    Task { await app.emptyRecycleBin() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Everything in the PC's Recycle Bin will be permanently deleted. This cannot be undone.")
+            }
             .sheet(isPresented: $showScreenshot) {
                 ScreenshotView()
+            }
+            .sheet(isPresented: $showLiveScreen) {
+                LiveScreenView()
             }
             .sheet(isPresented: $showTouchpad) {
                 TouchpadSheet()
@@ -139,6 +175,94 @@ struct ControlsView: View {
 
     // MARK: - System
 
+    private var volumeCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    SectionLabel("Volume")
+                    Spacer()
+                    Text("\(app.volume)%")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Theme.cyan)
+                }
+                HStack(spacing: 12) {
+                    Image(systemName: "speaker.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                    Slider(
+                        value: Binding(
+                            get: { Double(app.volume) },
+                            set: { app.previewVolume(Int($0.rounded())) }
+                        ),
+                        in: 0...100,
+                        step: 1
+                    )
+                    .tint(Theme.cyan)
+                    .disabled(!app.isReachable)
+                    .accessibilityLabel("PC volume")
+                    Image(systemName: "speaker.wave.3.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                }
+                if let error = app.volumeError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
+                }
+            }
+        }
+    }
+
+    private var brightnessCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    SectionLabel("Brightness")
+                    Spacer()
+                    if app.brightnessAvailable == true {
+                        Text("\(app.brightness)%")
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Theme.amber)
+                    }
+                }
+                if app.brightnessAvailable == false {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sun.min")
+                            .foregroundStyle(Theme.dimText)
+                        Text("This PC has no adjustable display (for example a desktop monitor).")
+                            .font(.caption)
+                            .foregroundStyle(Theme.dimText)
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        Image(systemName: "sun.min.fill")
+                            .font(.caption)
+                            .foregroundStyle(Theme.dimText)
+                        Slider(
+                            value: Binding(
+                                get: { Double(app.brightness) },
+                                set: { app.previewBrightness(Int($0.rounded())) }
+                            ),
+                            in: 0...100,
+                            step: 1
+                        )
+                        .tint(Theme.amber)
+                        .disabled(!app.isReachable)
+                        .accessibilityLabel("Display brightness")
+                        Image(systemName: "sun.max.fill")
+                            .font(.caption)
+                            .foregroundStyle(Theme.dimText)
+                    }
+                }
+                if let error = app.brightnessError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
+                }
+            }
+        }
+    }
+
     private var systemCard: some View {
         Card {
             VStack(alignment: .leading, spacing: 14) {
@@ -162,6 +286,42 @@ struct ControlsView: View {
                             message: "All running programs will be closed.",
                             icon: "power", color: Theme.red)
                     }
+                }
+
+                Button {
+                    showEmptyBinConfirm = true
+                } label: {
+                    HStack(spacing: 8) {
+                        if app.isEmptyingRecycleBin {
+                            ProgressView().tint(Theme.amber)
+                        } else {
+                            Image(systemName: "trash")
+                        }
+                        Text(app.isEmptyingRecycleBin ? "Emptying…" : "Empty Recycle Bin")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .padding(.horizontal, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Theme.amber.opacity(0.15))
+                    )
+                    .foregroundStyle(Theme.amber)
+                }
+                .buttonStyle(.plain)
+                .disabled(app.isEmptyingRecycleBin || !app.isReachable)
+
+                if let message = app.recycleMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(Theme.green)
+                }
+                if let error = app.recycleError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
                 }
             }
         }
@@ -282,6 +442,210 @@ struct ControlsView: View {
             return String(format: "%d:%02d:%02d", hours, minutes, secs)
         }
         return String(format: "%02d:%02d", minutes, secs)
+    }
+
+    // MARK: - Clipboard
+
+    private var canSendClipboard: Bool {
+        !clipboardText.isEmpty && app.isReachable
+    }
+
+    private var clipboardCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionLabel("Clipboard")
+                HStack(spacing: 8) {
+                    TextField("Text to send to the PC", text: $clipboardText, axis: .vertical)
+                        .lineLimit(1...4)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color.black.opacity(0.3))
+                        )
+                    Button {
+                        let text = clipboardText
+                        Task {
+                            if await app.sendClipboard(text) {
+                                clipboardText = ""
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(canSendClipboard ? Theme.cyan : Theme.dimText)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSendClipboard)
+                    .accessibilityLabel("Send to the PC clipboard")
+                }
+
+                Button {
+                    copiedFromPC = false
+                    Task { await app.fetchClipboard() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if app.isLoadingClipboard {
+                            ProgressView().tint(Theme.blue)
+                        } else {
+                            Image(systemName: "doc.on.clipboard")
+                        }
+                        Text("Fetch PC clipboard")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Theme.blue.opacity(0.15))
+                    )
+                    .foregroundStyle(Theme.blue)
+                }
+                .buttonStyle(.plain)
+                .disabled(app.isLoadingClipboard || !app.isReachable)
+
+                if let text = app.clipboardFromPC {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("On the PC's clipboard")
+                                .font(.caption)
+                                .foregroundStyle(Theme.dimText)
+                            Spacer()
+                            Button {
+                                UIPasteboard.general.string = text
+                                copiedFromPC = true
+                            } label: {
+                                Label(copiedFromPC ? "Copied" : "Copy",
+                                      systemImage: copiedFromPC ? "checkmark" : "doc.on.doc")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.cyan)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(text.isEmpty)
+                        }
+                        Text(text.isEmpty ? "Empty" : text)
+                            .font(.subheadline)
+                            .foregroundStyle(text.isEmpty ? Theme.dimText : .white)
+                            .textSelection(.enabled)
+                            .lineLimit(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.black.opacity(0.25))
+                    )
+                }
+
+                if let message = app.clipboardMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(Theme.green)
+                }
+                if let error = app.clipboardError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
+                }
+
+                if !app.clipboardHistory.isEmpty {
+                    Divider().overlay(Theme.cardStroke)
+                    Text("Recent")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.dimText)
+                    ForEach(app.clipboardHistory) { item in
+                        clipboardHistoryRow(item)
+                    }
+                }
+                if let historyError = app.clipboardHistoryError {
+                    Text(historyError)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
+                }
+            }
+        }
+    }
+
+    private func clipboardHistoryRow(_ item: ClipboardHistoryItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(item.text)
+                .font(.caption)
+                .foregroundStyle(.white)
+                .lineLimit(2)
+            HStack(spacing: 10) {
+                Text(item.source == "sent" ? "Sent" : "Fetched")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.dimText)
+                Text(Date(timeIntervalSince1970: item.time).formatted(.dateTime.hour().minute()))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Theme.dimText)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = item.text
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.cyan)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Copy to the phone clipboard")
+                Button {
+                    Task { await app.sendClipboard(item.text) }
+                } label: {
+                    Label("To PC", systemImage: "arrow.up.circle")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.green)
+                }
+                .buttonStyle(.plain)
+                .disabled(!app.isReachable)
+                .accessibilityLabel("Put on the PC clipboard")
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.black.opacity(0.25))
+        )
+    }
+
+    // MARK: - Keep awake
+
+    private var awakeCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionLabel("Keep awake")
+                Toggle(isOn: Binding(
+                    get: { app.awakeActive },
+                    set: { on in Task { await app.setKeepAwake(on) } }
+                )) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "cup.and.saucer.fill")
+                            .foregroundStyle(app.awakeActive ? Theme.green : Theme.dimText)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Stop the PC from sleeping")
+                                .font(.subheadline.weight(.semibold))
+                            Text(app.awakeActive
+                                 ? "Active — stays on until you switch this off"
+                                 : "The PC can sleep as usual")
+                                .font(.caption)
+                                .foregroundStyle(Theme.dimText)
+                        }
+                    }
+                }
+                .tint(Theme.green)
+                .disabled(!app.isReachable)
+
+                if let error = app.awakeError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
+                }
+            }
+        }
     }
 
     // MARK: - Input
@@ -405,6 +769,19 @@ struct ControlsView: View {
         Card {
             VStack(alignment: .leading, spacing: 12) {
                 SectionLabel("Display")
+                if app.displays.count > 1 {
+                    Picker("Display to capture", selection: Binding(
+                        get: { app.selectedDisplay },
+                        set: { app.selectedDisplay = $0 }
+                    )) {
+                        ForEach(app.displays) { display in
+                            Text(display.name).tag(display.index)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(Theme.cyan)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Button {
                     Task {
                         await app.captureScreenshot()
@@ -434,6 +811,27 @@ struct ControlsView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(app.isLoadingScreenshot || !app.isReachable)
+
+                Button {
+                    showLiveScreen = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.rectangle")
+                        Text("Live screen")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .padding(.horizontal, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Theme.blue.opacity(0.15))
+                    )
+                    .foregroundStyle(Theme.blue)
+                }
+                .buttonStyle(.plain)
+                .disabled(!app.isReachable)
 
                 if let error = app.screenshotError {
                     Text(error)

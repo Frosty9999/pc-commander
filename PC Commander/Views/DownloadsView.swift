@@ -17,6 +17,12 @@ struct DownloadsView: View {
                         emptyState
                     } else {
                         VStack(spacing: 12) {
+                            if let message = app.torrentMessage {
+                                Text(message)
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.dimText)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             ForEach(app.downloads) { item in
                                 downloadCard(item)
                             }
@@ -59,11 +65,14 @@ struct DownloadsView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(2)
                     Spacer()
+                    if item.isTorrent {
+                        torrentButton(item)
+                    }
                 }
 
                 if let fraction = item.fraction {
                     ProgressView(value: fraction)
-                        .tint(Theme.cyan)
+                        .tint(item.isPaused ? Theme.amber : Theme.cyan)
                 } else {
                     ProgressView()
                         .tint(Theme.cyan)
@@ -74,9 +83,15 @@ struct DownloadsView: View {
                         .font(.caption)
                         .foregroundStyle(Theme.dimText)
                     Spacer()
-                    Text(Fmt.rate(item.rate))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.cyan)
+                    if item.isPaused {
+                        Text("Paused")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.amber)
+                    } else {
+                        Text(Fmt.rate(item.rate))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.cyan)
+                    }
                 }
 
                 let etaText = etaText(item)
@@ -85,6 +100,31 @@ struct DownloadsView: View {
                         .font(.caption)
                         .foregroundStyle(Theme.dimText)
                 }
+            }
+        }
+    }
+
+    private func torrentButton(_ item: DownloadItem) -> some View {
+        Group {
+            if app.torrentBusyID == item.id {
+                ProgressView()
+                    .tint(Theme.cyan)
+            } else {
+                Button {
+                    let action = item.isPaused ? "resume" : "pause"
+                    Task { await app.controlTorrent(item, action: action) }
+                } label: {
+                    Label(item.isPaused ? "Resume" : "Pause",
+                          systemImage: item.isPaused ? "play.fill" : "pause.fill")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Theme.cyan.opacity(0.15)))
+                        .foregroundStyle(Theme.cyan)
+                }
+                .buttonStyle(.plain)
+                .disabled(app.torrentBusyID != nil)
+                .accessibilityLabel(item.isPaused ? "Resume \(item.name)" : "Pause \(item.name)")
             }
         }
     }
