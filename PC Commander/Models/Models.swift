@@ -86,6 +86,14 @@ struct NowPlaying: Codable, Equatable {
 struct DownloadsResponse: Codable, Equatable {
     var items: [DownloadItem]
     var time: Double
+    var todayBytes: Double?
+    var todayFiles: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case items, time
+        case todayBytes = "today_bytes"
+        case todayFiles = "today_files"
+    }
 }
 
 struct DownloadItem: Codable, Equatable, Identifiable {

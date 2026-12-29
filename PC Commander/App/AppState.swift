@@ -43,6 +43,9 @@ final class AppState {
 
     private(set) var snapshot: ServerSnapshot?
     private(set) var downloads: [DownloadItem] = []
+    private(set) var todayDownloadBytes: Double = 0
+    private(set) var todayDownloadFiles: Int = 0
+    private(set) var downloadSpeedHistory: [Double] = []
     private(set) var processes: [ProcessItem] = []
     private(set) var serverInfo: ServerInfo?
     private(set) var shortcuts = ShortcutsResponse(apps: [], commands: [])
@@ -195,6 +198,9 @@ final class AppState {
         stop()
         snapshot = nil
         downloads = []
+        todayDownloadBytes = 0
+        todayDownloadFiles = 0
+        downloadSpeedHistory = []
         processes = []
         activity = []
         activityError = nil
@@ -280,8 +286,7 @@ final class AppState {
             history.append(CPUPoint(cpu: snapshot.cpu, memory: snapshot.memoryPercent))
             if history.count > 60 { history.removeFirst(history.count - 60) }
             if let downloads = try? await client.downloads() {
-                self.downloads = downloads.items
-                DownloadLiveActivity.sync(downloads: downloads.items, host: snapshot.host)
+                applyDownloads(downloads)
             }
             if serverInfo == nil { refreshConfig() }
             syncWidgetSnapshot(snapshot, online: true)
@@ -886,12 +891,23 @@ final class AppState {
         return false
     }
 
+    /// Stores a downloads reply, keeps today's summary and records this poll's speed.
+    private func applyDownloads(_ response: DownloadsResponse) {
+        downloads = response.items
+        if let bytes = response.todayBytes { todayDownloadBytes = bytes }
+        if let files = response.todayFiles { todayDownloadFiles = files }
+        let speed = response.items.filter { !$0.isRecent }.reduce(0) { $0 + $1.rate }
+        downloadSpeedHistory.append(speed)
+        if downloadSpeedHistory.count > 60 {
+            downloadSpeedHistory.removeFirst(downloadSpeedHistory.count - 60)
+        }
+        DownloadLiveActivity.sync(downloads: response.items, host: snapshot?.host ?? serverInfo?.host ?? "")
+    }
+
     func refreshDownloads() async {
         guard let client else { return }
         do {
-            let items = try await client.downloads().items
-            downloads = items
-            DownloadLiveActivity.sync(downloads: items, host: snapshot?.host ?? serverInfo?.host ?? "")
+            applyDownloads(try await client.downloads())
         } catch {
             lastError = error.localizedDescription
         }

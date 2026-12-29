@@ -493,6 +493,34 @@ class DownloadsMonitor:
         items.sort(key=lambda d: d["modified"], reverse=True)
         return items[:self.RECENT_LIMIT]
 
+    def today_summary(self, skip):
+        """Bytes and count of files finished in the watched folders since local midnight."""
+        lt = time.localtime()
+        midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+        total = 0
+        files = 0
+        for folder in self.config.get("download_dirs") or []:
+            if not os.path.isdir(folder):
+                continue
+            try:
+                entries = list(os.scandir(folder))
+            except Exception:
+                continue
+            for entry in entries:
+                if entry.path in skip or not entry.is_file(follow_symlinks=False):
+                    continue
+                if entry.name.endswith(self.TEMP_SUFFIXES):
+                    continue
+                try:
+                    st = entry.stat()
+                except Exception:
+                    continue
+                if st.st_mtime < midnight:
+                    continue
+                total += st.st_size
+                files += 1
+        return total, files
+
     def _qb_request(self, path, data=None, headers=None):
         qb = self.config.get("qbittorrent") or {}
         url = (qb.get("url") or "").rstrip("/") + path
@@ -607,8 +635,11 @@ class DownloadsMonitor:
     def snapshot(self):
         active = self.scan()
         skip = {d["id"] for d in active}
+        today_bytes, today_files = self.today_summary(skip)
         return {
             "items": active + self.torrents() + self.recent(skip),
+            "today_bytes": today_bytes,
+            "today_files": today_files,
             "time": time.time(),
         }
 

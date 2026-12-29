@@ -21,10 +21,13 @@ struct DownloadsView: View {
             ZStack {
                 Theme.background.ignoresSafeArea()
                 ScrollView {
-                    if app.downloads.isEmpty {
-                        emptyState
-                    } else {
-                        VStack(spacing: 12) {
+                    VStack(spacing: 12) {
+                        if app.isReachable {
+                            summaryCard
+                        }
+                        if app.downloads.isEmpty {
+                            emptyState
+                        } else {
                             if let message = app.torrentMessage {
                                 Text(message)
                                     .font(.footnote)
@@ -47,13 +50,43 @@ struct DownloadsView: View {
                                 }
                             }
                         }
-                        .padding(16)
                     }
+                    .padding(16)
                 }
                 .refreshable { await app.refreshDownloads() }
             }
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var summaryCard: some View {
+        let speed = app.downloads.filter { !$0.isRecent }.reduce(0) { $0 + $1.rate }
+        let peak = max(app.downloadSpeedHistory.max() ?? 0, 1)
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("Downloaded today", systemImage: "arrow.down.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.dimText)
+                    Spacer()
+                    Text(Fmt.rate(speed))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(speed > 0 ? Theme.cyan : Theme.dimText)
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    Text(Fmt.bytes(app.todayDownloadBytes))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("\(app.todayDownloadFiles) \(app.todayDownloadFiles == 1 ? "file" : "files") finished")
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                }
+                Sparkline(values: app.downloadSpeedHistory, color: Theme.cyan, maxValue: peak)
+                    .frame(height: 36)
+                    .accessibilityLabel("Download speed history")
+            }
         }
     }
 
@@ -72,7 +105,7 @@ struct DownloadsView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
         }
-        .padding(.top, 120)
+        .padding(.top, 40)
     }
 
     private func downloadCard(_ item: DownloadItem) -> some View {
