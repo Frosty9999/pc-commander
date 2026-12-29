@@ -909,7 +909,11 @@ def capture_screenshot(display_index=0):
             w, h = screen_size()
         if w <= 0 or h <= 0:
             raise RuntimeError("could not read the display size")
-        return CAPTURE.capture(x, y, w, h), "image/jpeg"
+        try:
+            return CAPTURE.capture(x, y, w, h), "image/jpeg"
+        except Exception as e:
+            print(f"[capture] persistent helper unavailable ({e}); using a one-shot capture")
+            return _capture_screenshot_oneshot(x, y, w, h), "image/jpeg"
 
     if sys.platform == "darwin":
         tmp = os.path.join(tempfile.gettempdir(), "pc_commander_shot.jpg")
@@ -1488,6 +1492,7 @@ class PowerShellBridge:
         self._lock = threading.Lock()
         self._proc = None
         self._script_path = None
+        self._stderr_path = None
 
     def _start(self):
         if not IS_WINDOWS:
@@ -1497,19 +1502,44 @@ class PowerShellBridge:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(self._script)
             self._script_path = path
-        self._proc = subprocess.Popen(
-            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-File", self._script_path],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, encoding="utf-8", errors="replace",
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        if self._stderr_path is None:
+            fd, err_path = tempfile.mkstemp(prefix=f"pc-commander-{self._name}-", suffix=".err")
+            os.close(fd)
+            self._stderr_path = err_path
+        err_handle = open(self._stderr_path, "w", encoding="utf-8", errors="replace")
+        try:
+            self._proc = subprocess.Popen(
+                ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", self._script_path],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err_handle,
+                text=True, encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        finally:
+            err_handle.close()  # the child keeps its own copy of the handle
         ready = self._proc.stdout.readline().strip()
         if ready != "READY":
             self._kill()
             if ready.startswith("ERR "):
                 raise RuntimeError(ready[4:])
+            detail = self._stderr_text()
+            if detail:
+                raise RuntimeError(f"the {self._name} helper did not start: {detail}")
             raise RuntimeError(f"the {self._name} helper did not start")
+
+    def _stderr_text(self):
+        """The first line of the helper's error output, for startup failures."""
+        if not self._stderr_path:
+            return ""
+        try:
+            with open(self._stderr_path, "r", encoding="utf-8", errors="replace") as f:
+                lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+        except OSError:
+            return ""
+        if not lines:
+            return ""
+        text = " ".join(lines[:2])
+        return text[:300]
 
     def _kill(self):
         proc = self._proc
@@ -1720,11 +1750,17 @@ class MediaBridge(PowerShellBridge):
 
 CAPTURE_SCRIPT = r'''
 $ErrorActionPreference = "Stop"
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
 function Send-Reply([string]$text) {
     [Console]::Out.WriteLine($text)
     [Console]::Out.Flush()
+}
+try {
+    Add-Type -AssemblyName System.Drawing
+    $jpeg = [System.Drawing.Imaging.ImageFormat]::Jpeg
+}
+catch {
+    Send-Reply ("ERR could not load System.Drawing: " + $_.Exception.Message)
+    exit 1
 }
 Send-Reply "READY"
 while ($true) {
@@ -1732,33 +1768,36 @@ while ($true) {
     if ($line -eq $null) { break }
     $line = $line.Trim()
     if ($line -eq "") { continue }
+    $bmp = $null
+    $final = $null
+    $g = $null
+    $g2 = $null
+    $ms = $null
     try {
         if ($line.StartsWith("shot ")) {
             $parts = $line.Split(" ")
-            $x = [int]$parts[1]; $y = [int]$parts[2]
-            $w = [int]$parts[3]; $h = [int]$parts[4]; $quality = [int]$parts[5]
-            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $x = [int]$parts[1]
+            $y = [int]$parts[2]
+            $w = [int]$parts[3]
+            $h = [int]$parts[4]
+            $bmp = [System.Drawing.Bitmap]::new($w, $h)
             $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.CopyFromScreen($x, $y, 0, 0, (New-Object System.Drawing.Size $w, $h))
+            $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
             $g.Dispose()
+            $g = $null
             $final = $bmp
             if ($w -gt 1920) {
-                $targetH = [int]([math]::Round($h * 1920.0 / $w))
-                $final = New-Object System.Drawing.Bitmap 1920, $targetH
+                $targetH = [int][math]::Round($h * 1920.0 / $w)
+                $final = [System.Drawing.Bitmap]::new(1920, $targetH)
                 $g2 = [System.Drawing.Graphics]::FromImage($final)
                 $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
                 $g2.DrawImage($bmp, 0, 0, 1920, $targetH)
                 $g2.Dispose()
+                $g2 = $null
             }
-            $ms = New-Object System.IO.MemoryStream
-            $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-            $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
-            $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]$quality)
-            $final.Save($ms, $codec, $ep)
+            $ms = [System.IO.MemoryStream]::new()
+            $final.Save($ms, $jpeg)
             $b64 = [Convert]::ToBase64String($ms.ToArray())
-            $ms.Dispose()
-            if ($final -ne $bmp) { $final.Dispose() }
-            $bmp.Dispose()
             Send-Reply ("OK " + $b64)
         }
         else {
@@ -1767,6 +1806,13 @@ while ($true) {
     }
     catch {
         Send-Reply ("ERR " + $_.Exception.Message)
+    }
+    finally {
+        if ($ms) { $ms.Dispose() }
+        if ($final -and ($final -ne $bmp)) { $final.Dispose() }
+        if ($g) { $g.Dispose() }
+        if ($g2) { $g2.Dispose() }
+        if ($bmp) { $bmp.Dispose() }
     }
 }
 '''
@@ -1778,15 +1824,48 @@ class CaptureBridge(PowerShellBridge):
 
     def __init__(self):
         super().__init__(CAPTURE_SCRIPT, "capture")
+        self._failing_until = 0.0
+        self._fail_lock = threading.Lock()
 
     def capture(self, x, y, width, height, quality=65):
-        reply = self._command(f"shot {int(x)} {int(y)} {int(width)} {int(height)} {int(quality)}")
-        if not reply:
-            raise RuntimeError("screenshot failed")
+        now = time.monotonic()
+        with self._fail_lock:
+            backing_off = now < self._failing_until
+        if backing_off:
+            raise RuntimeError("the capture helper is unavailable")
         try:
+            reply = self._command(f"shot {int(x)} {int(y)} {int(width)} {int(height)} {int(quality)}")
+            if not reply:
+                raise RuntimeError("screenshot failed")
             return base64.b64decode(reply)
         except Exception:
-            raise RuntimeError("screenshot failed")
+            # Don't pay the startup cost again for a minute; the caller can
+            # fall back to a one-shot capture in the meantime.
+            with self._fail_lock:
+                self._failing_until = time.monotonic() + 60.0
+            raise
+
+
+def _capture_screenshot_oneshot(x, y, w, h):
+    """One-off PowerShell capture, used when the persistent helper is down."""
+    script = (
+        "Add-Type -AssemblyName System.Drawing;"
+        f"$bmp=[System.Drawing.Bitmap]::new({w},{h});"
+        "$g=[System.Drawing.Graphics]::FromImage($bmp);"
+        f"$g.CopyFromScreen({x},{y},0,0,$bmp.Size);"
+        "$ms=[System.IO.MemoryStream]::new();"
+        "$bmp.Save($ms,[System.Drawing.Imaging.ImageFormat]::Jpeg);"
+        "[Convert]::ToBase64String($ms.ToArray())"
+    )
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True, text=True, timeout=30,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    raw = "".join(result.stdout.split())
+    if result.returncode != 0 or not raw:
+        raise RuntimeError("screenshot failed")
+    return base64.b64decode(raw)
 
 
 # --------------------------------------------------------------------------

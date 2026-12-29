@@ -375,6 +375,11 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
     the view adds hold/two-finger right-click, two-finger scroll (pans when zoomed),
     pinch-to-zoom to 4×, a cursor dot from the agent's `cursor` status, and a toggleable key
     strip with modifiers, arrow keys and text entry.
+51. Hardened the capture helper: its script now loads only System.Drawing, sends startup
+    errors back as a message, and helper startup failures include the PowerShell error line
+    (stderr is kept in a temp file). If the persistent helper cannot start, captures fall
+    back to a one-shot PowerShell grab (logged in agent.log) and retry the helper after a
+    minute, so the live screen keeps streaming either way.
 
 ## Next up (roadmap)
 
