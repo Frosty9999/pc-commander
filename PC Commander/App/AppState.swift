@@ -465,10 +465,10 @@ final class AppState {
         return try await client.downloadFile(path: path, timeout: timeout)
     }
 
-    /// Finds files and folders by name under the PC's configured file roots.
-    func searchFiles(query: String) async throws -> SearchResponse {
+    /// Finds files and folders under the PC's configured file roots, by name or content.
+    func searchFiles(query: String, mode: String = "name") async throws -> SearchResponse {
         guard let client else { throw PCError.notConfigured }
-        return try await client.searchFiles(query: query)
+        return try await client.searchFiles(query: query, mode: mode)
     }
 
     /// Streams a file on the PC: the authenticated download URL and the token

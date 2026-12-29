@@ -10,10 +10,19 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
+private enum FileSearchMode: String, CaseIterable, Identifiable {
+    case name
+    case content
+
+    var id: String { rawValue }
+    var label: String { self == .name ? "Names" : "Contents" }
+}
+
 /// Browser for folders inside the agent's configured file roots.
 struct FilesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
+    @State private var searchMode: FileSearchMode = .name
 
     private var trimmedSearch: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -25,7 +34,19 @@ struct FilesView: View {
                 if trimmedSearch.isEmpty {
                     FolderView(path: nil)
                 } else {
-                    SearchResultsView(query: trimmedSearch)
+                    VStack(spacing: 0) {
+                        Picker("Search in", selection: $searchMode) {
+                            ForEach(FileSearchMode.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+
+                        SearchResultsView(query: trimmedSearch, mode: searchMode)
+                    }
                 }
             }
             .searchable(
@@ -738,6 +759,7 @@ private struct MoveDestinationView: View {
 private struct SearchResultsView: View {
     @Environment(AppState.self) private var app
     let query: String
+    let mode: FileSearchMode
 
     @State private var items: [SearchResult] = []
     @State private var truncated = false
@@ -768,13 +790,17 @@ private struct SearchResultsView: View {
                             .tint(Theme.cyan)
                             .padding(.top, 60)
                     } else if items.isEmpty && !isSearching {
-                        Text("No matches for “\(query)”")
+                        Text(mode == .content
+                             ? "No text files contain “\(query)”"
+                             : "No matches for “\(query)”")
                             .font(.footnote)
                             .foregroundStyle(Theme.dimText)
                             .padding(.top, 60)
                     } else {
                         if truncated {
-                            Text("Showing the first \(items.count) matches — type more of the name to narrow it down.")
+                            Text(mode == .content
+                                 ? "Showing the first \(items.count) matches — try a more specific word or narrow the file roots."
+                                 : "Showing the first \(items.count) matches — type more of the name to narrow it down.")
                                 .font(.caption)
                                 .foregroundStyle(Theme.dimText)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -790,7 +816,7 @@ private struct SearchResultsView: View {
         }
         .navigationTitle("Search")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: query) {
+        .task(id: "\(mode.rawValue)|\(query)") {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
             await search()
@@ -865,9 +891,20 @@ private struct SearchResultsView: View {
                     .foregroundStyle(Theme.dimText)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(detailText(item))
-                    .font(.caption)
-                    .foregroundStyle(Theme.dimText)
+                if mode == .content, let snippet = item.snippet, !snippet.isEmpty {
+                    highlightedLine(snippet, query: query, baseColor: Theme.dimText)
+                        .font(.caption.monospaced())
+                        .lineLimit(2)
+                    if let line = item.line {
+                        Text("Line \(line) · \(detailText(item))")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.dimText)
+                    }
+                } else {
+                    Text(detailText(item))
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                }
             }
             Spacer(minLength: 8)
             if busyFile == item.path {
@@ -910,7 +947,7 @@ private struct SearchResultsView: View {
         errorMessage = nil
         defer { isSearching = false }
         do {
-            let result = try await app.searchFiles(query: trimmed)
+            let result = try await app.searchFiles(query: trimmed, mode: mode.rawValue)
             items = result.items
             truncated = result.truncated
         } catch {
@@ -951,7 +988,9 @@ private struct SearchResultsView: View {
                     name: item.name,
                     text: preview.text,
                     size: preview.size,
-                    truncated: preview.truncated
+                    truncated: preview.truncated,
+                    highlight: mode == .content ? query : nil,
+                    line: mode == .content ? item.line : nil
                 )
                 return
             }
@@ -980,6 +1019,22 @@ private struct SearchResultsView: View {
     }
 }
 
+/// Colors every occurrence of query in a line like the match highlight.
+private func highlightedLine(_ line: String, query: String?, baseColor: Color) -> Text {
+    guard let query, !query.isEmpty else {
+        return Text(line).foregroundStyle(baseColor)
+    }
+    var result = Text("")
+    var remainder = line[...]
+    while let range = remainder.range(of: query, options: .caseInsensitive) {
+        result = result + Text(String(remainder[..<range.lowerBound])).foregroundStyle(baseColor)
+        result = result + Text(String(remainder[range])).foregroundStyle(Theme.amber).bold()
+        remainder = remainder[range.upperBound...]
+    }
+    result = result + Text(String(remainder)).foregroundStyle(baseColor)
+    return result
+}
+
 private struct PreviewPayload: Identifiable {
     let id = UUID()
     let name: String
@@ -993,6 +1048,9 @@ private struct TextPreviewPayload: Identifiable {
     let text: String
     let size: Double
     let truncated: Bool
+    /// Set when opened from a content search: the word to highlight and the 1-based line.
+    var highlight: String? = nil
+    var line: Int? = nil
 }
 
 private struct PDFPreviewPayload: Identifiable {
@@ -1060,7 +1118,7 @@ private struct TextPreviewView: View {
             ZStack {
                 Theme.background.ignoresSafeArea()
                 ScrollView([.horizontal, .vertical]) {
-                    Text(payload.text)
+                    previewText
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1080,11 +1138,34 @@ private struct TextPreviewView: View {
         .preferredColorScheme(.dark)
     }
 
+    /// The file text, with the search word highlighted and the hit's line marked.
+    private var previewText: Text {
+        guard let highlight = payload.highlight, !highlight.isEmpty else {
+            return Text(payload.text).foregroundStyle(.white)
+        }
+        let lines = payload.text.components(separatedBy: "\n")
+        var result = Text("")
+        for (index, lineText) in lines.enumerated() {
+            let number = index + 1
+            let isHit = payload.line == number
+            let numberText = String(format: "%4d  ", number)
+            result = result + Text(numberText).foregroundStyle(isHit ? Theme.amber : Theme.dimText)
+            result = result + highlightedLine(lineText, query: highlight, baseColor: isHit ? .white : .white.opacity(0.85))
+            if index < lines.count - 1 { result = result + Text("\n") }
+        }
+        return result
+    }
+
     private var footer: some View {
         HStack {
             Text(Fmt.bytes(payload.size))
                 .font(.caption)
                 .foregroundStyle(Theme.dimText)
+            if let line = payload.line {
+                Text("· Match on line \(line)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.amber)
+            }
             Spacer()
             if payload.truncated {
                 Text("Showing the first \(Fmt.bytes(Double(payload.text.utf8.count)))")

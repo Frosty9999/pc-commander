@@ -197,15 +197,17 @@ struct PCClient {
         )
     }
 
-    /// Finds files and folders by name under the agent's configured file roots.
-    func searchFiles(query: String, limit: Int = 50) async throws -> SearchResponse {
+    /// Finds files and folders under the PC's file roots: by name, or (mode "content")
+    /// text files whose contents contain the query.
+    func searchFiles(query: String, limit: Int = 50, mode: String = "name") async throws -> SearchResponse {
         let data = try await request(
             "/api/files/search",
             query: [
                 URLQueryItem(name: "q", value: query),
                 URLQueryItem(name: "limit", value: String(limit)),
+                URLQueryItem(name: "mode", value: mode),
             ],
-            timeout: 20
+            timeout: 25
         )
         return try decode(SearchResponse.self, from: data)
     }

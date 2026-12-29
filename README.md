@@ -153,7 +153,7 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | GET | `/api/files/usage?path=` | `{ path, name, total, entries: [{ name, path, is_dir, size }], truncated }` — the biggest entries directly inside a folder under `file_roots` (top 25, sorted largest first; walks capped at 8 levels and 10 seconds, with `truncated: true` when cut short) |
 | GET | `/api/files/preview?path=&max_bytes=` | `{ name, size, truncated, text }` — the start of a text file (default and max 256 KB; `truncated` when the file is longer; 400 when the file looks binary) |
 | POST | `/api/torrents/control` | Body `{ "hash": "<torrent hash>", "action": "pause" \| "resume" }` → pauses or resumes that one torrent through the qBittorrent WebUI API (tries both the `pause`/`resume` and 5.x `stop`/`start` endpoints) → `{ ok, message }` |
-| GET | `/api/files/search?q=&limit=` | `{ query, items: [{ name, path, folder, is_dir, size, modified }], truncated }` — files and folders whose name contains `q`, walked under `file_roots` (default 50 results, max 200; stops after 60,000 entries or 10 s with `truncated: true`) |
+| GET | `/api/files/search?q=&limit=&mode=` | `{ query, items: [{ name, path, folder, is_dir, size, modified }], truncated }` — with `mode=name` (default) files and folders whose name contains `q`; with `mode=content` text files whose contents contain `q`, each item adding `line` and `snippet`. Walks under `file_roots` (default 50 results, max 200; name search stops after 60,000 entries or 10 s; content search caps 512 KB per file, 8 MB total and 15 s; `truncated: true` when cut short) |
 | POST | `/api/files/upload?path=&name=` | Raw body bytes (not JSON) are written as `name` into the folder `path` inside `file_roots`; replaces a file of the same name, max 100 MB → `{ ok, message, name, path, size }` |
 | POST | `/api/files/rename` | Body `{ "path": "...", "name": "new name" }` → renames a file or folder inside `file_roots` (refuses an existing name and the roots themselves) → `{ ok, message, name, path }` |
 | POST | `/api/files/delete` | Body `{ "path": "..." }` → removes a file, or a folder and everything in it, inside `file_roots` (refuses the roots themselves) → `{ ok, message, name, path, is_dir }` |
@@ -353,6 +353,11 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
     time (10 s) caps and returns the biggest entries; the Files browser has a Disk usage
     button that opens a sheet with the total and path, rows with size bars, drill-in on
     folders, an Up a level control and a note when the walk was truncated.
+46. Added content search: `/api/files/search?mode=content` walks text files under
+    `file_roots` (512 KB per file, 8 MB total, 15 s, skipping binary files) and returns
+    matches with the line number and a short snippet; the Files search has a Names /
+    Contents switch, matching rows show the highlighted snippet, and tapping one opens
+    the text preview with the word highlighted and the hit's line marked.
 
 ## Next up (roadmap)
 

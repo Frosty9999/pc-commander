@@ -182,6 +182,9 @@ struct SearchResult: Codable, Equatable, Identifiable, Hashable {
     var isDir: Bool
     var size: Double
     var modified: Double
+    /// Set for content searches: the 1-based line and a short snippet around the hit.
+    var line: Int?
+    var snippet: String?
 
     var id: String { path }
 
@@ -216,7 +219,7 @@ struct SearchResult: Codable, Equatable, Identifiable, Hashable {
     var isMedia: Bool { isVideo || isAudio }
 
     enum CodingKeys: String, CodingKey {
-        case name, path, folder, size, modified
+        case name, path, folder, size, modified, line, snippet
         case isDir = "is_dir"
     }
 }

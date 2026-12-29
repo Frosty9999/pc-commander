@@ -2360,6 +2360,113 @@ def search_files(query, limit=50):
     return {"query": query, "items": items, "truncated": truncated}
 
 
+CONTENT_SEARCH_MAX_FILE_BYTES = 512 * 1024
+CONTENT_SEARCH_MAX_TOTAL_BYTES = 8 * 1024 * 1024
+CONTENT_SEARCH_MAX_SECONDS = 15.0
+CONTENT_SEARCH_EXTENSIONS = {
+    ".txt", ".md", ".markdown", ".log", ".json", ".xml", ".yaml", ".yml", ".csv", ".tsv",
+    ".ini", ".cfg", ".conf", ".toml", ".js", ".ts", ".jsx", ".tsx", ".swift", ".py", ".sh",
+    ".bat", ".cmd", ".ps1", ".html", ".htm", ".css", ".sql", ".rst",
+}
+
+
+def _looks_binary(raw):
+    return b"\x00" in raw[:4096]
+
+
+def _make_snippet(text, index, length):
+    """One cleaned line around the hit, trimmed to roughly 200 characters."""
+    line_start = text.rfind("\n", 0, index) + 1
+    line_end = text.find("\n", index)
+    if line_end == -1:
+        line_end = len(text)
+    line = " ".join(text[line_start:line_end].split())
+    needle = text[index:index + length].lower()
+    pos = line.lower().find(needle)
+    if pos < 0:
+        pos = 0
+    if len(line) > 180:
+        begin = max(0, pos - 50)
+        end = min(len(line), pos + length + 110)
+        snippet = ("…" if begin > 0 else "") + line[begin:end] + ("…" if end < len(line) else "")
+    else:
+        snippet = line
+    return snippet[:220]
+
+
+def search_file_contents(query, limit=50):
+    """Finds text files whose contents contain query, under the file roots."""
+    query = (query or "").strip()
+    if not query:
+        raise RuntimeError("a search query is required")
+    if len(query) > 200:
+        raise RuntimeError("the search text is too long (max 200 characters)")
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 50
+    limit = max(1, min(limit, SEARCH_RESULT_CAP))
+    needle = query.lower()
+    started = time.monotonic()
+    total_read = 0
+    visited = 0
+    items = []
+    truncated = False
+
+    for root in _file_roots():
+        if truncated:
+            break
+        if not os.path.isdir(root):
+            continue
+        for current, dirs, files in os.walk(root, followlinks=False):
+            if truncated:
+                break
+            for name in files:
+                visited += 1
+                if visited > SEARCH_MAX_ENTRIES or time.monotonic() - started > CONTENT_SEARCH_MAX_SECONDS:
+                    truncated = True
+                    break
+                if os.path.splitext(name)[1].lower() not in CONTENT_SEARCH_EXTENSIONS:
+                    continue
+                path = os.path.join(current, name)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                if st.st_size <= 0:
+                    continue
+                read_cap = min(st.st_size, CONTENT_SEARCH_MAX_FILE_BYTES)
+                if total_read + read_cap > CONTENT_SEARCH_MAX_TOTAL_BYTES:
+                    truncated = True
+                    break
+                try:
+                    with open(path, "rb") as f:
+                        raw = f.read(read_cap)
+                except OSError:
+                    continue
+                total_read += len(raw)
+                if _looks_binary(raw):
+                    continue
+                text = raw.decode("utf-8", errors="replace")
+                idx = text.lower().find(needle)
+                if idx < 0:
+                    continue
+                items.append({
+                    "name": name,
+                    "path": path,
+                    "folder": current,
+                    "is_dir": False,
+                    "size": st.st_size,
+                    "modified": st.st_mtime,
+                    "line": text.count("\n", 0, idx) + 1,
+                    "snippet": _make_snippet(text, idx, len(query)),
+                })
+                if len(items) >= limit:
+                    truncated = True
+                    break
+    return {"query": query, "items": items, "truncated": truncated}
+
+
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 _BAD_FILENAME_CHARS = set('<>:"|?*')
 
@@ -2870,7 +2977,11 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/files/search":
                 term = query.get("q", [""])[0]
                 limit = query.get("limit", ["50"])[0]
-                self._send(200, search_files(term, limit))
+                mode = (query.get("mode", ["name"])[0] or "name").strip().lower()
+                if mode == "content":
+                    self._send(200, search_file_contents(term, limit))
+                else:
+                    self._send(200, search_files(term, limit))
             elif parsed.path == "/api/files/preview":
                 cap = query.get("max_bytes", [str(TEXT_PREVIEW_MAX_BYTES)])[0]
                 self._send(200, preview_text_file(requested, cap))
