@@ -54,7 +54,10 @@ struct LiveScreenView: View {
             .navigationTitle("Live screen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItemGroup(placement: .confirmationAction) {
+                    if let image {
+                        SaveToPhotosButton(image: image)
+                    }
                     Button("Done") { dismiss() }
                         .foregroundStyle(Theme.cyan)
                 }

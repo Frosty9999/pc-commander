@@ -334,6 +334,9 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
     key fallback), starts the agent hidden under `pythonw` through `pc_commander_tray.ps1`
     with a tray icon (Open logs, Quit), the agent writes its banner to `agent.log` when it
     has no console, and the same setup command stops both agent and tray before updating.
+41. Added Save to Photos: the screenshot and live screen views have a toolbar button that
+    adds the image to the iPhone's photo library (asking for add-only permission the first
+    time), confirming with a green checkmark or an alert with the reason.
 
 ## Next up (roadmap)
 

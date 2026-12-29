@@ -30,7 +30,10 @@ struct ScreenshotView: View {
             .navigationTitle("PC display")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItemGroup(placement: .confirmationAction) {
+                    if let image = app.screenshot {
+                        SaveToPhotosButton(image: image)
+                    }
                     Button("Done") { dismiss() }
                         .foregroundStyle(Theme.cyan)
                 }
