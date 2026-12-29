@@ -57,7 +57,7 @@ struct LiveScreenView: View {
     @State private var triedFirstFrame = false
 
     @State private var viewport = LiveViewport()
-    @State private var showKeyStrip = true
+    @State private var keyStripExpanded = false
     @State private var modifiers: Set<String> = []
     @State private var typedText = ""
     @FocusState private var textFocused: Bool
@@ -92,9 +92,7 @@ struct LiveScreenView: View {
                         placeholder
                     }
 
-                    if showKeyStrip {
-                        keyStrip
-                    }
+                    keyDrawer
                     statusBar
                 }
             }
@@ -103,12 +101,12 @@ struct LiveScreenView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        showKeyStrip.toggle()
+                        setKeyStrip(expanded: !keyStripExpanded)
                     } label: {
-                        Image(systemName: showKeyStrip ? "keyboard" : "keyboard.badge.ellipsis")
-                            .foregroundStyle(Theme.cyan)
+                        Image(systemName: "keyboard")
+                            .foregroundStyle(keyStripExpanded ? Theme.cyan : Theme.dimText)
                     }
-                    .accessibilityLabel(showKeyStrip ? "Hide the key strip" : "Show the key strip")
+                    .accessibilityLabel(keyStripExpanded ? "Collapse the key strip" : "Expand the key strip")
                 }
                 ToolbarItemGroup(placement: .confirmationAction) {
                     if let image {
@@ -362,6 +360,60 @@ struct LiveScreenView: View {
     }
 
     // MARK: - Key strip
+
+    private func setKeyStrip(expanded: Bool) {
+        if !expanded {
+            textFocused = false
+        }
+        withAnimation(.snappy(duration: 0.25)) {
+            keyStripExpanded = expanded
+        }
+    }
+
+    /// The bottom drawer for the key strip: always a small grab handle; pull it
+    /// up, or tap it, to reveal the keys, and drop it down to give the space back.
+    private var keyDrawer: some View {
+        VStack(spacing: 0) {
+            Button {
+                setKeyStrip(expanded: !keyStripExpanded)
+            } label: {
+                VStack(spacing: 5) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.35))
+                        .frame(width: 42, height: 5)
+                    HStack(spacing: 5) {
+                        Image(systemName: keyStripExpanded ? "chevron.down" : "chevron.up")
+                            .font(.caption2.weight(.bold))
+                        Text(keyStripExpanded ? "Keys" : "Keys · pull up")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(Theme.dimText)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+                .padding(.bottom, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10)
+                    .onEnded { value in
+                        if value.translation.height < -25 {
+                            setKeyStrip(expanded: true)
+                        } else if value.translation.height > 25 {
+                            setKeyStrip(expanded: false)
+                        }
+                    }
+            )
+            .accessibilityLabel(keyStripExpanded ? "Collapse the key strip" : "Expand the key strip")
+
+            if keyStripExpanded {
+                keyStrip
+                    .transition(.opacity)
+            }
+        }
+        .background(Theme.card)
+    }
 
     private var keyStrip: some View {
         VStack(spacing: 8) {
