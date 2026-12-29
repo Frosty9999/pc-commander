@@ -19,10 +19,12 @@ struct ServerSnapshot: Codable, Equatable {
     var network: NetworkInfo
     var battery: BatteryInfo?
     var gpu: GPUInfo?
+    var nowPlaying: NowPlaying?
     var time: Double
 
     enum CodingKeys: String, CodingKey {
         case online, host, os, uptime, cpu, cores, disks, network, battery, gpu, time
+        case nowPlaying = "now_playing"
         case memoryUsed = "memory_used"
         case memoryTotal = "memory_total"
         case memoryPercent = "memory_percent"
@@ -68,6 +70,11 @@ struct GPUInfo: Codable, Equatable {
         case memoryUsed = "memory_used"
         case memoryTotal = "memory_total"
     }
+}
+
+struct NowPlaying: Codable, Equatable {
+    var title: String
+    var artist: String
 }
 
 struct DownloadsResponse: Codable, Equatable {

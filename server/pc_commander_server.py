@@ -283,6 +283,7 @@ class StatsCollector:
             "network": net,
             "battery": self._battery(),
             "gpu": GPU.snapshot(),
+            "now_playing": MEDIA.now_playing(),
             "time": time.time(),
         }
 
@@ -1476,6 +1477,8 @@ class PowerShellBridge:
         ready = self._proc.stdout.readline().strip()
         if ready != "READY":
             self._kill()
+            if ready.startswith("ERR "):
+                raise RuntimeError(ready[4:])
             raise RuntimeError(f"the {self._name} helper did not start")
 
     def _kill(self):
@@ -1591,6 +1594,98 @@ class BrightnessBridge(PowerShellBridge):
         if reply is None:
             raise BrightnessUnavailable("this PC has no adjustable display")
         return percent
+
+
+MEDIA_SCRIPT = r'''
+$ErrorActionPreference = "Stop"
+function Send-Reply([string]$text) {
+    [Console]::Out.WriteLine($text)
+    [Console]::Out.Flush()
+}
+try {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    })[0]
+    function Await($op, $type) {
+        $task = $asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($op))
+        $task.Wait(-1) | Out-Null
+        $task.Result
+    }
+    [void][Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+    $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
+    $propsType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]
+}
+catch {
+    Send-Reply "ERR the media session API needs Windows 10 1809 or newer"
+    exit 1
+}
+Send-Reply "READY"
+while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($line -eq $null) { break }
+    $line = $line.Trim()
+    if ($line -eq "") { continue }
+    try {
+        if ($line -eq "get") {
+            $manager = Await ($managerType::RequestAsync()) $managerType
+            $session = $manager.GetCurrentSession()
+            if ($null -eq $session) {
+                Send-Reply "NONE"
+                continue
+            }
+            $props = Await ($session.TryGetMediaPropertiesAsync()) $propsType
+            $title = $props.Title
+            if ($null -eq $title) { $title = "" }
+            $artist = $props.Artist
+            if ($null -eq $artist) { $artist = "" }
+            if ($title -eq "" -and $artist -eq "") {
+                Send-Reply "NONE"
+                continue
+            }
+            Send-Reply ("OK " + $title + "::" + $artist)
+        }
+        else {
+            Send-Reply "ERR unknown command"
+        }
+    }
+    catch {
+        Send-Reply ("ERR " + $_.Exception.Message)
+    }
+}
+'''
+
+
+class MediaBridge(PowerShellBridge):
+    """Title and artist of the current Windows media session."""
+
+    def __init__(self):
+        super().__init__(MEDIA_SCRIPT, "media")
+        self._last = None
+        self._last_at = 0.0
+
+    def now_playing(self):
+        """Returns {title, artist} or None when nothing is playing."""
+        now = time.monotonic()
+        if now - self._last_at < 1.0:
+            return self._last
+        self._last_at = now
+        try:
+            reply = self._command("get")
+        except Exception:
+            self._last = None
+            return None
+        if reply is None:
+            self._last = None
+            return None
+        title, _, artist = reply.partition("::")
+        title = title.strip()
+        artist = artist.strip()
+        if not title and not artist:
+            self._last = None
+            return None
+        self._last = {"title": title, "artist": artist}
+        return self._last
 
 
 # --------------------------------------------------------------------------
@@ -2589,6 +2684,7 @@ AWAKE = KeepAwake()
 ACTIVITY = ActivityLog()
 VOLUME = AudioBridge()
 BRIGHTNESS = BrightnessBridge()
+MEDIA = MediaBridge()
 CLIPHIST = ClipboardHistory()
 
 

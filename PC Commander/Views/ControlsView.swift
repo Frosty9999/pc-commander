@@ -147,6 +147,9 @@ struct ControlsView: View {
         Card {
             VStack(alignment: .leading, spacing: 14) {
                 SectionLabel("Media & volume")
+                if let playing = app.snapshot?.nowPlaying {
+                    nowPlayingView(playing)
+                }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(mediaKeys, id: \.0) { key in
                         Button {
@@ -173,6 +176,34 @@ struct ControlsView: View {
                 }
             }
         }
+    }
+
+    private func nowPlayingView(_ playing: NowPlaying) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "music.note")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.cyan)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(playing.title.isEmpty ? playing.artist : playing.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if !playing.title.isEmpty && !playing.artist.isEmpty {
+                    Text(playing.artist)
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Theme.cyan.opacity(0.10))
+        )
     }
 
     // MARK: - System
