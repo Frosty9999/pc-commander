@@ -240,6 +240,13 @@ struct PCClient {
         return decoded.message ?? "Renamed"
     }
 
+    /// Sizes of the biggest entries inside a folder under the agent's file roots.
+    func folderUsage(path: String?) async throws -> UsageResponse {
+        let query = path.map { [URLQueryItem(name: "path", value: $0)] }
+        let data = try await request("/api/files/usage", query: query, timeout: 20)
+        return try decode(UsageResponse.self, from: data)
+    }
+
     /// Creates a new folder inside a folder under the agent's file roots.
     func createFolder(name: String, in folder: String) async throws -> String {
         let body = try JSONSerialization.data(withJSONObject: ["path": folder, "name": name])

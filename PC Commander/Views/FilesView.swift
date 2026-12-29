@@ -69,6 +69,7 @@ private struct FolderView: View {
     @State private var moveTarget: FileEntry?
     @State private var showNewFolderPrompt = false
     @State private var newFolderName = ""
+    @State private var showDiskUsage = false
 
     var body: some View {
         ZStack {
@@ -96,6 +97,7 @@ private struct FolderView: View {
                     }
 
                     uploadButton
+                    diskUsageButton
 
                     if isLoading, listing == nil {
                         ProgressView()
@@ -214,6 +216,9 @@ private struct FolderView: View {
                 Task { await load() }
             }
         }
+        .sheet(isPresented: $showDiskUsage) {
+            DiskUsageView(startPath: listing?.path)
+        }
         .alert("New folder", isPresented: $showNewFolderPrompt) {
             TextField("Folder name", text: $newFolderName)
                 .autocorrectionDisabled()
@@ -254,6 +259,29 @@ private struct FolderView: View {
         }
         .buttonStyle(.plain)
         .disabled(isUploading || listing == nil)
+    }
+
+    private var diskUsageButton: some View {
+        Button {
+            showDiskUsage = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "chart.pie")
+                    .font(.title3)
+                Text("Disk usage")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+            }
+            .foregroundStyle(Theme.cyan)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Theme.cyan.opacity(0.12))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(listing == nil)
     }
 
     private func uploadPhoto(_ item: PhotosPickerItem) async {

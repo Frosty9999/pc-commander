@@ -227,6 +227,28 @@ struct SearchResponse: Codable, Equatable {
     var truncated: Bool
 }
 
+struct UsageEntry: Codable, Equatable, Identifiable {
+    var name: String
+    var path: String
+    var isDir: Bool
+    var size: Double
+
+    var id: String { path }
+
+    enum CodingKeys: String, CodingKey {
+        case name, path, size
+        case isDir = "is_dir"
+    }
+}
+
+struct UsageResponse: Codable, Equatable {
+    var path: String
+    var name: String
+    var total: Double
+    var entries: [UsageEntry]
+    var truncated: Bool
+}
+
 struct TimerStatus: Codable, Equatable {
     var active: Bool
     var action: String?

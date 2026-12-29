@@ -2230,6 +2230,83 @@ SEARCH_RESULT_CAP = 200
 SEARCH_MAX_ENTRIES = 60_000
 SEARCH_MAX_SECONDS = 10.0
 
+DISK_USAGE_MAX_SECONDS = 10.0
+DISK_USAGE_MAX_DEPTH = 8
+DISK_USAGE_TOP = 25
+
+
+def _dir_size(path, max_depth, deadline):
+    """Sum of file sizes below path; returns (size, cut_short)."""
+    if max_depth <= 0:
+        return 0, True
+    total = 0
+    cut = False
+    try:
+        entries = list(os.scandir(path))
+    except OSError:
+        return 0, False
+    for entry in entries:
+        if time.monotonic() > deadline:
+            return total, True
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                sub, sub_cut = _dir_size(entry.path, max_depth - 1, deadline)
+                total += sub
+                if sub_cut:
+                    cut = True
+            elif entry.is_file(follow_symlinks=False):
+                total += entry.stat(follow_symlinks=False).st_size
+        except OSError:
+            continue
+    return total, cut
+
+
+def folder_usage(path):
+    """Sizes of the biggest entries directly inside a folder under the roots."""
+    real = _allowed_real_path(path)
+    if not os.path.isdir(real):
+        raise RuntimeError("not a folder")
+    deadline = time.monotonic() + DISK_USAGE_MAX_SECONDS
+    truncated = False
+    entries = []
+    try:
+        scanned = list(os.scandir(real))
+    except PermissionError:
+        raise RuntimeError("not allowed to read that folder")
+    for entry in scanned:
+        if time.monotonic() > deadline:
+            truncated = True
+            break
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                size, cut = _dir_size(entry.path, DISK_USAGE_MAX_DEPTH, deadline)
+                if cut:
+                    truncated = True
+                entries.append({
+                    "name": entry.name, "path": entry.path, "is_dir": True, "size": size,
+                })
+            elif entry.is_file(follow_symlinks=False):
+                entries.append({
+                    "name": entry.name,
+                    "path": entry.path,
+                    "is_dir": False,
+                    "size": entry.stat(follow_symlinks=False).st_size,
+                })
+        except OSError:
+            continue
+    total = sum(e["size"] for e in entries)
+    entries.sort(key=lambda e: e["size"], reverse=True)
+    shown = entries[:DISK_USAGE_TOP]
+    if len(entries) > DISK_USAGE_TOP:
+        truncated = True
+    return {
+        "path": real,
+        "name": os.path.basename(real.rstrip("\\/")) or real,
+        "total": total,
+        "entries": shown,
+        "truncated": truncated,
+    }
+
 
 def search_files(query, limit=50):
     """Finds files and folders whose name contains query, under the file roots."""
@@ -2797,6 +2874,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/files/preview":
                 cap = query.get("max_bytes", [str(TEXT_PREVIEW_MAX_BYTES)])[0]
                 self._send(200, preview_text_file(requested, cap))
+            elif parsed.path == "/api/files/usage":
+                self._send(200, folder_usage(requested))
             else:
                 self._send(404, {"error": "not found"})
         except PermissionError as e:

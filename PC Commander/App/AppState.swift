@@ -488,6 +488,12 @@ final class AppState {
         return try await client.renameFile(path: path, newName: newName)
     }
 
+    /// Sizes of the biggest entries inside a folder on the PC.
+    func folderUsage(path: String?) async throws -> UsageResponse {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.folderUsage(path: path)
+    }
+
     /// Creates a new folder in a folder on the PC.
     @discardableResult
     func createFolder(name: String, in folder: String) async throws -> String {
