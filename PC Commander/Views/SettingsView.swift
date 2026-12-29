@@ -21,6 +21,7 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         connectionCard
+                        compatibilityCard
                         accentCard
                         shortcutsCard
                         startupCard
@@ -49,6 +50,7 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .task(id: app.isReachable) {
                 await loadShortcuts()
+                if app.isReachable { app.refreshConfig() }
             }
             .sheet(isPresented: $editing) {
                 EditConnectionView()
@@ -119,6 +121,84 @@ struct SettingsView: View {
                 .font(.subheadline)
             }
         }
+    }
+
+    // MARK: - Compatibility
+
+    /// The app's expected agent version, shown only to explain an update.
+    private static let expectedAgentVersion = "1.1"
+
+    private var compatibilityCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    SectionLabel("Agent")
+                    Spacer()
+                    if app.isReachable {
+                        Text(compatibilityTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(compatibilityColor)
+                    }
+                }
+
+                if !app.isReachable {
+                    Text("Connect to the PC to check which agent version is installed.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.dimText)
+                } else {
+                    row("Version", agentVersionText, mono: true)
+                    Divider().overlay(Theme.cardStroke)
+                    row("Features reported", featureCountText, mono: false)
+                    if let info = app.serverInfo, let features = info.features, !features.isEmpty {
+                        Divider().overlay(Theme.cardStroke)
+                        Text(features.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(Theme.dimText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if compatibilityNeedsUpdate {
+                        Divider().overlay(Theme.cardStroke)
+                        Text("Some features need a newer agent. Run the one-line setup command below on the PC to update it — your pairing token and settings are kept.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.amber)
+                    } else if app.serverInfo?.version == nil {
+                        Divider().overlay(Theme.cardStroke)
+                        Text("This agent doesn't report its version, so newer features may be missing. Run the setup command below on the PC to update it.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.dimText)
+                    }
+                }
+            }
+        }
+    }
+
+    private var compatibilityNeedsUpdate: Bool {
+        guard let version = app.serverInfo?.version else { return false }
+        return version.compare(Self.expectedAgentVersion, options: .numeric) == .orderedAscending
+    }
+
+    private var compatibilityTitle: String {
+        guard let version = app.serverInfo?.version else { return "Unknown" }
+        return compatibilityNeedsUpdate ? "Older than app" : "Up to date"
+    }
+
+    private var compatibilityColor: Color {
+        if compatibilityNeedsUpdate { return Theme.amber }
+        return app.serverInfo?.version == nil ? Theme.dimText : Theme.green
+    }
+
+    private var agentVersionText: String {
+        guard let info = app.serverInfo, let version = info.version, !version.isEmpty else {
+            return "Unknown (older agent)"
+        }
+        return version
+    }
+
+    private var featureCountText: String {
+        guard let info = app.serverInfo, let features = info.features else {
+            return "Not reported (older agent)"
+        }
+        return "\(features.count) features"
     }
 
     // MARK: - Accent color

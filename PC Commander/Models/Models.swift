@@ -424,9 +424,12 @@ struct ServerInfo: Codable, Equatable {
     var host: String
     var macAddress: String?
     var screen: ScreenSize?
+    /// Agent version and supported features from /api/config. Missing on old agents.
+    var version: String?
+    var features: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case apps, commands, host, screen
+        case apps, commands, host, screen, version, features
         case macAddress = "mac_address"
     }
 }

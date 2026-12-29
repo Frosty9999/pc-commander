@@ -830,7 +830,10 @@ final class AppState {
             apps: result.apps.map(\.name),
             commands: result.commands.map(\.name),
             host: host,
-            macAddress: serverInfo?.macAddress
+            macAddress: serverInfo?.macAddress,
+            screen: serverInfo?.screen,
+            version: serverInfo?.version,
+            features: serverInfo?.features
         )
     }
 

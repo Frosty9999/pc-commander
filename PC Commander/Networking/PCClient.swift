@@ -70,6 +70,56 @@ struct PCClient {
         return error.localizedDescription
     }
 
+    /// The bare error message the agent sent with a status code, if any.
+    static func errorMessage(in data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object["error"] as? String
+    }
+
+    /// Names the feature that lives behind each endpoint, so a 404 can say what
+    /// needs a newer agent instead of a bare "not found".
+    static func featureName(for path: String) -> String? {
+        let cleaned = path.split(separator: "/").joined(separator: "/")
+        if cleaned.hasPrefix("api/files") {
+            if cleaned.contains("download") { return "file downloads and zip downloads" }
+            if cleaned.contains("search") { return "file and content search" }
+            if cleaned.contains("preview") { return "file preview" }
+            if cleaned.contains("usage") { return "disk usage" }
+            if cleaned.contains("upload") { return "file upload" }
+            if cleaned.contains("rename") { return "file rename" }
+            if cleaned.contains("delete") { return "file delete" }
+            if cleaned.contains("move") { return "file move" }
+            if cleaned.contains("mkdir") { return "folder creation" }
+            return "the Files browser"
+        }
+        switch cleaned {
+        case "api/status": return "live stats"
+        case "api/downloads": return "downloads monitoring"
+        case "api/config": return "PC configuration and compatibility info"
+        case "api/processes": return "the process list"
+        case "api/processes/kill": return "ending processes"
+        case "api/screenshot": return "screenshots and the live screen"
+        case "api/displays": return "display selection"
+        case "api/mouse": return "pointer and touchpad control"
+        case "api/keyboard": return "keyboard control"
+        case "api/timer": return "the sleep timer"
+        case "api/timer/cancel": return "the sleep timer"
+        case "api/awake": return "keep awake"
+        case "api/clipboard": return "clipboard sync"
+        case "api/clipboard/history": return "clipboard history"
+        case "api/volume": return "the volume slider"
+        case "api/audio/outputs": return "audio output switching"
+        case "api/brightness": return "the brightness slider"
+        case "api/startup": return "startup app management"
+        case "api/recycle-bin/empty": return "emptying the Recycle Bin"
+        case "api/torrents/control": return "torrent pause and resume"
+        case "api/shortcuts": return "launch button management"
+        case "api/activity": return "the activity log"
+        case "api/action": return "remote actions"
+        default: return nil
+        }
+    }
+
     // MARK: - Requests
 
     private func request(_ path: String, method: String = "GET", body: Data? = nil, query: [URLQueryItem]? = nil, contentType: String? = nil, timeout: TimeInterval = 6) async throws -> Data {
@@ -102,11 +152,14 @@ struct PCClient {
         }
         if http.statusCode == 401 { throw PCError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {
+            let message = Self.errorMessage(in: data)
             if http.statusCode == 404 {
-                throw PCError.server("The PC's agent is an older version and doesn't support this yet. Re-run the setup script on the PC to update it.")
+                let feature = Self.featureName(for: path)
+                let what = feature.map { "\"\($0)\"" } ?? "this feature"
+                let detail = message.map { " (agent said: \($0))" } ?? ""
+                throw PCError.server("The PC's agent is an older version and doesn't support \(what) yet. Run the setup command on the PC to update the agent.\(detail)")
             }
-            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let message = object["error"] as? String {
+            if let message {
                 throw PCError.server(message)
             }
             throw PCError.server("PC returned status \(http.statusCode).")

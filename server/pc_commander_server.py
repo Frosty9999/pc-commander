@@ -79,6 +79,38 @@ DEFAULT_CONFIG = {
 
 IS_WINDOWS = sys.platform == "win32"
 
+# Reported to the app so Settings can show what this agent supports and older
+# app/agent pairs can explain when a feature needs an updated agent.
+AGENT_VERSION = "1.1"
+AGENT_FEATURES = [
+    "Live stats",
+    "Downloads",
+    "Processes",
+    "Screenshots and live screen",
+    "Screen pointer control",
+    "Touchpad and keyboard",
+    "Files browser",
+    "File search",
+    "Content search",
+    "File preview",
+    "File management",
+    "File upload",
+    "Folder zip download",
+    "Disk usage",
+    "Sleep timer",
+    "Keep awake",
+    "Clipboard",
+    "Clipboard history",
+    "Volume and audio output",
+    "Brightness",
+    "Startup apps",
+    "Recycle Bin",
+    "Launch buttons",
+    "Torrent controls",
+    "Activity log",
+    "Wake-on-LAN info",
+]
+
 
 # --------------------------------------------------------------------------
 # Config
@@ -2877,7 +2909,7 @@ def _json_bytes(payload):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "PCCommander/1.0"
+    server_version = f"PCCommander/{AGENT_VERSION}"
 
     def log_message(self, *args):
         pass
@@ -3087,6 +3119,8 @@ class Handler(BaseHTTPRequestHandler):
                 "host": socket.gethostname(),
                 "mac_address": CFG.get("mac_address") or "",
                 "screen": dict(zip(("width", "height"), screen_size())),
+                "version": AGENT_VERSION,
+                "features": AGENT_FEATURES,
             })
         else:
             self._send(404, {"error": "not found"})

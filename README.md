@@ -144,7 +144,7 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | GET | `/api/ping` | `{ ok, host }` — reachability check, no auth |
 | GET | `/api/status` | Current snapshot: `host`, `os`, `uptime`, `cpu`, `cores`, `memory_used`, `memory_total`, `memory_percent`, `disks[]`, `network{rx_rate,tx_rate}`, `battery{percent,plugged}`, `gpu{name,percent,memory_used,memory_total}` (null without an NVIDIA GPU), `now_playing{title,artist}` (null when nothing is playing), `time` |
 | GET | `/api/downloads` | `{ items: [...], time }` — disk items have `name`, `size`, `rate`, `modified`, `source: "disk"`; torrents add `done`, `progress`, `eta`, `state`, `source: "qbittorrent"` |
-| GET | `/api/config` | `{ apps: [names], commands: [names], host, mac_address, screen{width,height} }` |
+| GET | `/api/config` | `{ apps: [names], commands: [names], host, mac_address, screen{width,height}, version, features[] }` — `version` is the agent version (currently `1.1`) and `features` lists what it supports; both absent on older agents |
 | GET | `/api/processes` | `{ processes: [{ pid, name, memory, cpu }], time }` — top 15 by memory merged with top 15 by CPU |
 | GET | `/api/screenshot?display=` | JPEG image of the chosen display (`display` is the 0-based index from `/api/displays`; default 0 = primary) (not JSON) |
 | GET | `/api/displays` | `{ displays: [{ index, name, x, y, width, height, primary }] }` — the PC's monitors with their virtual-desktop rectangles, primary first |
@@ -358,6 +358,10 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
     matches with the line number and a short snippet; the Files search has a Names /
     Contents switch, matching rows show the highlighted snippet, and tapping one opens
     the text preview with the word highlighted and the hit's line marked.
+47. Added an agent compatibility check: `/api/config` now reports `version` and
+    `features`; Settings shows the installed agent version, its supported features and
+    an update hint when it is old or reports no version; a 404 now names the feature
+    that needs a newer agent instead of a bare "not found".
 
 ## Next up (roadmap)
 
