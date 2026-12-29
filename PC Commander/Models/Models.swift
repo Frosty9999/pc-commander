@@ -19,16 +19,22 @@ struct ServerSnapshot: Codable, Equatable {
     var network: NetworkInfo
     var battery: BatteryInfo?
     var gpu: GPUInfo?
+    var cursor: CursorPosition?
     var nowPlaying: NowPlaying?
     var time: Double
 
     enum CodingKeys: String, CodingKey {
-        case online, host, os, uptime, cpu, cores, disks, network, battery, gpu, time
+        case online, host, os, uptime, cpu, cores, disks, network, battery, gpu, cursor, time
         case nowPlaying = "now_playing"
         case memoryUsed = "memory_used"
         case memoryTotal = "memory_total"
         case memoryPercent = "memory_percent"
     }
+}
+
+struct CursorPosition: Codable, Equatable {
+    var x: Int
+    var y: Int
 }
 
 struct DiskInfo: Codable, Equatable, Identifiable {

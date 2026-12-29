@@ -315,6 +315,7 @@ class StatsCollector:
             "network": net,
             "battery": self._battery(),
             "gpu": GPU.snapshot(),
+            "cursor": cursor_position(),
             "now_playing": MEDIA.now_playing(),
             "time": time.time(),
         }
@@ -908,24 +909,7 @@ def capture_screenshot(display_index=0):
             w, h = screen_size()
         if w <= 0 or h <= 0:
             raise RuntimeError("could not read the display size")
-        script = (
-            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
-            f"$bmp=New-Object System.Drawing.Bitmap {w},{h};"
-            "$g=[System.Drawing.Graphics]::FromImage($bmp);"
-            f"$g.CopyFromScreen({x},{y},0,0,(New-Object System.Drawing.Size {w},{h}));"
-            "$ms=New-Object System.IO.MemoryStream;"
-            "$bmp.Save($ms,[System.Drawing.Imaging.ImageFormat]::Jpeg);"
-            "[Convert]::ToBase64String($ms.ToArray())"
-        )
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, text=True, timeout=30,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        raw = "".join(result.stdout.split())
-        if result.returncode != 0 or not raw:
-            raise RuntimeError("screenshot failed")
-        return base64.b64decode(raw), "image/jpeg"
+        return CAPTURE.capture(x, y, w, h), "image/jpeg"
 
     if sys.platform == "darwin":
         tmp = os.path.join(tempfile.gettempdir(), "pc_commander_shot.jpg")
@@ -977,6 +961,20 @@ def screen_size():
         user32 = ctypes.windll.user32
         return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
     return 0, 0
+
+
+class _POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+def cursor_position():
+    """Current cursor position on the desktop in pixels, or None."""
+    if not IS_WINDOWS:
+        return None
+    pt = _POINT()
+    if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+        return {"x": int(pt.x), "y": int(pt.y)}
+    return None
 
 
 def _mouse_event(flags, dx=0, dy=0, data=0):
@@ -1718,6 +1716,77 @@ class MediaBridge(PowerShellBridge):
             return None
         self._last = {"title": title, "artist": artist}
         return self._last
+
+
+CAPTURE_SCRIPT = r'''
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+function Send-Reply([string]$text) {
+    [Console]::Out.WriteLine($text)
+    [Console]::Out.Flush()
+}
+Send-Reply "READY"
+while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($line -eq $null) { break }
+    $line = $line.Trim()
+    if ($line -eq "") { continue }
+    try {
+        if ($line.StartsWith("shot ")) {
+            $parts = $line.Split(" ")
+            $x = [int]$parts[1]; $y = [int]$parts[2]
+            $w = [int]$parts[3]; $h = [int]$parts[4]; $quality = [int]$parts[5]
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($x, $y, 0, 0, (New-Object System.Drawing.Size $w, $h))
+            $g.Dispose()
+            $final = $bmp
+            if ($w -gt 1920) {
+                $targetH = [int]([math]::Round($h * 1920.0 / $w))
+                $final = New-Object System.Drawing.Bitmap 1920, $targetH
+                $g2 = [System.Drawing.Graphics]::FromImage($final)
+                $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                $g2.DrawImage($bmp, 0, 0, 1920, $targetH)
+                $g2.Dispose()
+            }
+            $ms = New-Object System.IO.MemoryStream
+            $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+            $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
+            $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]$quality)
+            $final.Save($ms, $codec, $ep)
+            $b64 = [Convert]::ToBase64String($ms.ToArray())
+            $ms.Dispose()
+            if ($final -ne $bmp) { $final.Dispose() }
+            $bmp.Dispose()
+            Send-Reply ("OK " + $b64)
+        }
+        else {
+            Send-Reply "ERR unknown command"
+        }
+    }
+    catch {
+        Send-Reply ("ERR " + $_.Exception.Message)
+    }
+}
+'''
+
+
+class CaptureBridge(PowerShellBridge):
+    """Kept-alive System.Drawing capture helper, so live screen frames are fast
+    instead of spawning PowerShell for every screenshot."""
+
+    def __init__(self):
+        super().__init__(CAPTURE_SCRIPT, "capture")
+
+    def capture(self, x, y, width, height, quality=65):
+        reply = self._command(f"shot {int(x)} {int(y)} {int(width)} {int(height)} {int(quality)}")
+        if not reply:
+            raise RuntimeError("screenshot failed")
+        try:
+            return base64.b64decode(reply)
+        except Exception:
+            raise RuntimeError("screenshot failed")
 
 
 # --------------------------------------------------------------------------
@@ -2916,6 +2985,7 @@ ACTIVITY = ActivityLog()
 VOLUME = AudioBridge()
 BRIGHTNESS = BrightnessBridge()
 MEDIA = MediaBridge()
+CAPTURE = CaptureBridge()
 CLIPHIST = ClipboardHistory()
 
 

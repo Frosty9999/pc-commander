@@ -357,11 +357,17 @@ final class AppState {
 
     /// Moves the PC's cursor to an absolute screen pixel, optionally clicking.
     /// Used by the live screen, which maps taps onto the screen resolution.
-    func moveCursor(x: Double, y: Double, click: Bool) async throws {
+    func moveCursor(x: Double, y: Double, click: Bool, button: String = "left") async throws {
         guard let client else { throw PCError.notConfigured }
         var payload: [String: Any] = ["command": "move_to", "x": x, "y": y, "click": click]
-        if click { payload["button"] = "left" }
+        if click { payload["button"] = button }
         try await client.mouse(payload)
+    }
+
+    /// Scrolls the PC's mouse wheel (wheel notches, positive = up).
+    func scrollCursor(notches: Int) async throws {
+        guard let client else { throw PCError.notConfigured }
+        try await client.mouse(["command": "scroll", "dy": notches])
     }
 
     private var pendingMoveX: Double = 0
