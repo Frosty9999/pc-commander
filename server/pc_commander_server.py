@@ -42,6 +42,15 @@ except Exception:
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 
+if sys.stdout is None or sys.stderr is None:
+    # Launched with pythonw (no console window): keep the output in agent.log
+    # so the tray's "Open logs" still shows the addresses and pairing token.
+    _log_stream = open(os.path.join(BASE_DIR, "agent.log"), "a", encoding="utf-8", buffering=1)
+    if sys.stdout is None:
+        sys.stdout = _log_stream
+    if sys.stderr is None:
+        sys.stderr = _log_stream
+
 DEFAULT_CONFIG = {
     "port": 8765,
     "token": "",
@@ -2787,6 +2796,8 @@ def main():
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     host = socket.gethostname()
     token = CFG.get("token", "")
+    print()
+    print(f"----- {time.strftime('%Y-%m-%d %H:%M:%S')} -----")
     print("=" * 60)
     print(f" PC Commander agent — {host}")
     print("=" * 60)

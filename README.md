@@ -27,19 +27,22 @@ irm https://raw.githubusercontent.com/Frosty9999/pc-commander/main/server/setup.
 
 The script:
 
-1. Stops any agent already running from `%USERPROFILE%\PCCommander` (so an update replaces the old one instead of colliding on the port).
+1. Stops any agent already running from `%USERPROFILE%\PCCommander` and its tray, so an update replaces the old one instead of colliding on the port.
 2. Finds Python (`python` or `py`), and installs Python 3.12 with `winget` if it is missing.
-3. Downloads the latest `pc_commander_server.py` and `start_agent.bat` into `%USERPROFILE%\PCCommander`.
+3. Downloads the latest `pc_commander_server.py`, `start_agent.bat` and `pc_commander_tray.ps1` into `%USERPROFILE%\PCCommander`.
 4. Installs `psutil` if pip is available (enables network rate, battery, faster CPU sampling).
-5. Starts the agent.
+5. Registers a logon scheduled task (**PC Commander Agent**) that starts the agent hidden at every login — falling back to the per-user `Run` registry key if Task Scheduler needs elevation.
+6. Starts the agent now, hidden under **pythonw**, with a tray icon in the notification area.
 
 **To update the PC agent later, run the same one-line command again.** The app's newer
 features need the newer agent; until it is updated their endpoints answer 404 and the app
 says the agent is an older version. `config.json` (token, settings) is left untouched.
 
-The agent window prints its addresses and the **pairing token**. Keep the window open
-while using the app. Next time, double-click `%USERPROFILE%\PCCommander\start_agent.bat`,
-or copy a shortcut into `shell:startup` so it runs at login.
+The agent has no console window. Its output — addresses, the **pairing token**, errors —
+goes to `%USERPROFILE%\PCCommander\agent.log`, and the setup command prints the end of
+that log. The tray icon (under the hidden icons arrow) offers **Open logs** (opens
+`agent.log` in Notepad) and **Quit**, which stops the agent. `start_agent.bat` still starts
+the agent in a visible console window if you want to watch it live.
 
 On first run the agent writes `config.json` next to itself with a random token.
 
@@ -327,6 +330,10 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 39. Handled stale agents: a 404 from the PC now reads as "the agent is an older version,
     re-run the setup script", and `setup.ps1` stops any running agent before downloading
     and starting the new one so an update actually takes effect.
+40. Added background running: `setup.ps1` registers a logon scheduled task (per-user Run
+    key fallback), starts the agent hidden under `pythonw` through `pc_commander_tray.ps1`
+    with a tray icon (Open logs, Quit), the agent writes its banner to `agent.log` when it
+    has no console, and the same setup command stops both agent and tray before updating.
 
 ## Next up (roadmap)
 
