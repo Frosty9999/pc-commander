@@ -330,6 +330,13 @@ private struct FolderView: View {
             }
         }
         .contextMenu {
+            if entry.isDir {
+                Button {
+                    Task { await downloadZip(entry) }
+                } label: {
+                    Label("Download as zip", systemImage: "doc.zipper")
+                }
+            }
             Button {
                 renameText = entry.name
                 renameTarget = entry
@@ -511,6 +518,18 @@ private struct FolderView: View {
             statusMessage = "Created folder \(created)."
             errorMessage = nil
             await load()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func downloadZip(_ entry: FileEntry) async {
+        busyFile = entry.path
+        defer { busyFile = nil }
+        do {
+            let data = try await app.downloadFile(path: entry.path, timeout: 300)
+            let url = try writeTempFile(data, name: "\(entry.name).zip")
+            sharePayload = SharePayload(url: url)
         } catch {
             errorMessage = error.localizedDescription
         }

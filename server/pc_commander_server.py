@@ -27,6 +27,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
@@ -1845,6 +1846,34 @@ def list_directory(path):
     return {"path": real, "parent": parent, "roots": _file_roots(), "entries": entries}
 
 
+def zip_directory(folder):
+    """Zips a folder into a temporary file and returns (temp_path, zip_name)."""
+    real = _allowed_real_path(folder)
+    if not os.path.isdir(real):
+        raise RuntimeError("not a folder")
+    name = os.path.basename(real.rstrip("\\/")) or "folder"
+    fd, tmp = tempfile.mkstemp(prefix="pc-commander-zip-", suffix=".zip")
+    os.close(fd)
+    base = os.path.dirname(real)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+            for current, dirs, files in os.walk(real):
+                for fname in sorted(files):
+                    full = os.path.join(current, fname)
+                    rel = os.path.relpath(full, base)
+                    try:
+                        archive.write(full, rel)
+                    except OSError:
+                        continue
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    return tmp, name + ".zip"
+
+
 def read_file_for_download(path):
     real = _allowed_real_path(path)
     if not os.path.isfile(real):
@@ -2459,13 +2488,25 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_download(self, requested):
-        """Streams a file inside the file roots, honoring a Range header so
-        media players can seek while streaming."""
+        """Streams a file (or a zip of a folder) inside the file roots,
+        honoring a Range header so media players can seek while streaming."""
         real = _allowed_real_path(requested)
+        if os.path.isdir(real):
+            tmp, zip_name = zip_directory(real)
+            try:
+                self._send_download_file(tmp, zip_name)
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            return
         if not os.path.isfile(real):
             raise RuntimeError("not a file")
+        self._send_download_file(real, os.path.basename(real))
+
+    def _send_download_file(self, real, name):
         size = os.path.getsize(real)
-        name = os.path.basename(real)
         start, end = 0, max(size - 1, 0)
         partial = False
         header = self.headers.get("Range")

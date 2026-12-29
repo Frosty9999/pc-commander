@@ -189,8 +189,12 @@ struct PCClient {
     }
 
     /// Downloads a file from inside the agent's configured file roots.
-    func downloadFile(path: String) async throws -> Data {
-        try await request("/api/files/download", query: [URLQueryItem(name: "path", value: path)])
+    func downloadFile(path: String, timeout: TimeInterval = 6) async throws -> Data {
+        try await request(
+            "/api/files/download",
+            query: [URLQueryItem(name: "path", value: path)],
+            timeout: timeout
+        )
     }
 
     /// Finds files and folders by name under the agent's configured file roots.

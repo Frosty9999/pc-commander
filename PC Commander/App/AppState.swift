@@ -454,9 +454,9 @@ final class AppState {
         return try await client.listFiles(path: path)
     }
 
-    func downloadFile(path: String) async throws -> Data {
+    func downloadFile(path: String, timeout: TimeInterval = 6) async throws -> Data {
         guard let client else { throw PCError.notConfigured }
-        return try await client.downloadFile(path: path)
+        return try await client.downloadFile(path: path, timeout: timeout)
     }
 
     /// Finds files and folders by name under the PC's configured file roots.
