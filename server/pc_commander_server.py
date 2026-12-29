@@ -1219,15 +1219,59 @@ public static class PCAudio {
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
     private class MMDeviceEnumeratorComObject { }
 
+    [ComImport, Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")]
+    private class PolicyConfigClient { }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROPERTYKEY {
+        public Guid fmtid;
+        public uint pid;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PROPVARIANT {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr ptr;
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
     [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator {
-        int NotImpl1();
+        int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
         int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+    }
+
+    [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDeviceCollection {
+        int GetCount(out int count);
+        int Item(int index, out IMMDevice device);
     }
 
     [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDevice {
         int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+        int OpenPropertyStore(int stgmAccess, out IPropertyStore ppProperties);
+        int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+        int GetState(out int pdwState);
+    }
+
+    [Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore {
+        int GetCount(out int cProps);
+        int GetAt(int iProp, out PROPERTYKEY pkey);
+        int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT propvar);
+        int Commit();
+    }
+
+    [Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPolicyConfig {
+        int _0(); int _1(); int _2(); int _3(); int _4();
+        int _5(); int _6(); int _7(); int _8(); int _9();
+        int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string wszDeviceId, int eRole);
+        int SetEndpointVisibility(IntPtr p0, int p1);
     }
 
     [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -1260,6 +1304,56 @@ public static class PCAudio {
     public static void Set(float level) {
         Marshal.ThrowExceptionForHR(Volume().SetMasterVolumeLevelScalar(level, Guid.Empty));
     }
+
+    public static string GetDefaultId() {
+        var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+        IMMDevice device;
+        Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(0, 1, out device));
+        string id;
+        Marshal.ThrowExceptionForHR(device.GetId(out id));
+        return id;
+    }
+
+    public static string ListOutputs() {
+        var sb = new System.Text.StringBuilder();
+        var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+        IMMDeviceCollection collection;
+        Marshal.ThrowExceptionForHR(enumerator.EnumAudioEndpoints(0, 1, out collection));
+        int count;
+        Marshal.ThrowExceptionForHR(collection.GetCount(out count));
+        for (int i = 0; i < count; i++) {
+            IMMDevice device;
+            Marshal.ThrowExceptionForHR(collection.Item(i, out device));
+            string id;
+            Marshal.ThrowExceptionForHR(device.GetId(out id));
+            string name = "";
+            try {
+                IPropertyStore store;
+                if (device.OpenPropertyStore(0, out store) == 0) {
+                    PROPERTYKEY key;
+                    key.fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0");
+                    key.pid = 14;
+                    PROPVARIANT pv;
+                    if (store.GetValue(ref key, out pv) == 0) {
+                        if (pv.vt == 31 && pv.ptr != IntPtr.Zero) {
+                            name = Marshal.PtrToStringUni(pv.ptr) ?? "";
+                        }
+                        PropVariantClear(ref pv);
+                    }
+                }
+            } catch { }
+            if (i > 0) sb.Append("||");
+            sb.Append(id).Append("::").Append(name);
+        }
+        return sb.ToString();
+    }
+
+    public static void SetDefault(string deviceId) {
+        var policy = (IPolicyConfig)(new PolicyConfigClient());
+        Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(deviceId, 0));
+        Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(deviceId, 1));
+        Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(deviceId, 2));
+    }
 }
 "@
 function Send-Reply([string]$text) {
@@ -1280,6 +1374,16 @@ while ($true) {
         elseif ($line.StartsWith("set ")) {
             $arg = [single]::Parse($line.Substring(4), [System.Globalization.CultureInfo]::InvariantCulture)
             [PCAudio]::Set($arg)
+            Send-Reply "OK"
+        }
+        elseif ($line -eq "outputs") {
+            Send-Reply ("OK " + [PCAudio]::ListOutputs())
+        }
+        elseif ($line -eq "defaultout") {
+            Send-Reply ("OK " + [PCAudio]::GetDefaultId())
+        }
+        elseif ($line.StartsWith("setout ")) {
+            [PCAudio]::SetDefault($line.Substring(7).Trim())
             Send-Reply "OK"
         }
         else {
@@ -1431,6 +1535,30 @@ class AudioBridge(PowerShellBridge):
         percent = max(0, min(percent, 100))
         self._command("set " + str(percent / 100))
         return percent
+
+    def list_outputs(self):
+        """Active playback devices as [{id, name}], in Windows' order."""
+        reply = self._command("outputs") or ""
+        devices = []
+        for chunk in reply.split("||"):
+            if not chunk:
+                continue
+            dev_id, _, name = chunk.partition("::")
+            dev_id = dev_id.strip()
+            if not dev_id:
+                continue
+            devices.append({"id": dev_id, "name": name.strip() or dev_id})
+        return devices
+
+    def default_output(self):
+        return (self._command("defaultout") or "").strip()
+
+    def set_output(self, device_id):
+        device_id = (device_id or "").strip()
+        if not device_id:
+            raise RuntimeError("a device id is required")
+        self._command("setout " + device_id)
+        return device_id
 
 
 class BrightnessUnavailable(RuntimeError):
@@ -2416,6 +2544,8 @@ def _activity_label(path, data):
         return "send to PC clipboard"
     if path == "/api/volume":
         return f"set volume to {data.get('volume', '')}%"
+    if path == "/api/audio/outputs":
+        return "switch audio output"
     if path == "/api/brightness":
         return f"set brightness to {data.get('brightness', '')}%"
     if path == "/api/startup":
@@ -2634,6 +2764,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"volume": VOLUME.get_volume()})
             except Exception as e:
                 self._send(500, {"error": str(e)})
+        elif self.path == "/api/audio/outputs":
+            try:
+                devices = VOLUME.list_outputs()
+                active = VOLUME.default_output()
+                for d in devices:
+                    d["active"] = (d["id"] == active)
+                self._send(200, {"devices": devices, "active": active})
+            except Exception as e:
+                self._send(500, {"error": str(e)})
         elif self.path == "/api/brightness":
             try:
                 value = BRIGHTNESS.get_brightness()
@@ -2737,6 +2876,23 @@ class Handler(BaseHTTPRequestHandler):
                 raise RuntimeError("'volume' is required")
             percent = VOLUME.set_volume(data.get("volume"))
             return 200, {"ok": True, "message": f"volume set to {percent}%", "volume": percent}
+        if self.path == "/api/audio/outputs":
+            device_id = str(data.get("id") or "").strip()
+            if not device_id:
+                raise RuntimeError("'id' is required")
+            devices = VOLUME.list_outputs()
+            if len(devices) <= 1:
+                raise RuntimeError("this PC has no other playback device to switch to")
+            match = None
+            for d in devices:
+                if d["id"] == device_id:
+                    match = d
+                    break
+            if match is None:
+                raise RuntimeError("that playback device was not found")
+            VOLUME.set_output(device_id)
+            name = match.get("name") or "the chosen device"
+            return 200, {"ok": True, "message": f"switched output to {name}", "active": device_id}
         if self.path == "/api/brightness":
             if "brightness" not in data:
                 raise RuntimeError("'brightness' is required")

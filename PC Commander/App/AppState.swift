@@ -82,6 +82,9 @@ final class AppState {
     var volumeError: String?
     private var volumeSendAt = Date.distantPast
     private var volumeSendTask: Task<Void, Never>?
+    private(set) var audioOutputs: [AudioOutputDevice] = []
+    var audioOutputError: String?
+    var isSwitchingOutput = false
     var brightness = 0
     private(set) var brightnessAvailable: Bool?
     var brightnessError: String?
@@ -209,6 +212,9 @@ final class AppState {
         volumeError = nil
         volumeSendTask?.cancel()
         volumeSendTask = nil
+        audioOutputs = []
+        audioOutputError = nil
+        isSwitchingOutput = false
         brightness = 0
         brightnessAvailable = nil
         brightnessError = nil
@@ -589,6 +595,35 @@ final class AppState {
                 guard !Task.isCancelled else { return }
                 await self?.setVolume(clamped)
             }
+        }
+    }
+
+    // MARK: - Audio output
+
+    /// The PC's playback devices, marking which one is the active output.
+    func loadAudioOutputs() async {
+        guard let client else { return }
+        do {
+            audioOutputs = try await client.audioOutputs().devices
+            audioOutputError = nil
+        } catch {
+            audioOutputError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func setAudioOutput(_ device: AudioOutputDevice) async -> Bool {
+        guard let client else { return false }
+        isSwitchingOutput = true
+        defer { isSwitchingOutput = false }
+        do {
+            _ = try await client.setAudioOutput(id: device.id)
+            await loadAudioOutputs()
+            audioOutputError = nil
+            return true
+        } catch {
+            audioOutputError = error.localizedDescription
+            return false
         }
     }
 

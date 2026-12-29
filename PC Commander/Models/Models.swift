@@ -278,6 +278,24 @@ struct VolumeResponse: Codable {
     var volume: Int?
 }
 
+struct AudioOutputDevice: Codable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    var active: Bool
+}
+
+struct AudioOutputsResponse: Codable, Equatable {
+    var devices: [AudioOutputDevice]
+    var active: String
+}
+
+struct AudioOutputSetResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var active: String?
+}
+
 struct BrightnessStatus: Codable, Equatable {
     var available: Bool
     var brightness: Int?

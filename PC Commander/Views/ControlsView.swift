@@ -75,6 +75,7 @@ struct ControlsView: View {
             .task(id: app.isReachable) {
                 if app.isReachable {
                     await app.loadVolume()
+                    await app.loadAudioOutputs()
                     await app.loadBrightness()
                     await app.loadClipboardHistory()
                 }
@@ -83,6 +84,7 @@ struct ControlsView: View {
                 if app.isReachable {
                     Task {
                         await app.loadVolume()
+                        await app.loadAudioOutputs()
                         await app.loadBrightness()
                         await app.loadClipboardHistory()
                     }
@@ -203,6 +205,60 @@ struct ControlsView: View {
                     Image(systemName: "speaker.wave.3.fill")
                         .font(.caption)
                         .foregroundStyle(Theme.dimText)
+                }
+                if let active = app.audioOutputs.first(where: \.active) {
+                    if app.audioOutputs.count > 1 {
+                        HStack(spacing: 8) {
+                            Image(systemName: "headphones")
+                                .font(.caption)
+                                .foregroundStyle(Theme.dimText)
+                            Menu {
+                                ForEach(app.audioOutputs) { device in
+                                    Button {
+                                        Task { await app.setAudioOutput(device) }
+                                    } label: {
+                                        if device.active {
+                                            Label(device.name, systemImage: "checkmark")
+                                        } else {
+                                            Text(device.name)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(active.name)
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .foregroundStyle(Theme.cyan)
+                            }
+                            .disabled(app.isSwitchingOutput || !app.isReachable)
+                            .accessibilityLabel("Output device: \(active.name)")
+                            if app.isSwitchingOutput {
+                                ProgressView()
+                                    .tint(Theme.cyan)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    } else {
+                        HStack(spacing: 8) {
+                            Image(systemName: "headphones")
+                                .font(.caption)
+                                .foregroundStyle(Theme.dimText)
+                            Text("No other output devices")
+                                .font(.caption)
+                                .foregroundStyle(Theme.dimText)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                if let error = app.audioOutputError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(Theme.red)
                 }
                 if let error = app.volumeError {
                     Text(error)

@@ -338,6 +338,22 @@ struct PCClient {
         return try decode(VolumeStatus.self, from: data).volume
     }
 
+    /// The PC's active playback devices and which one is the default.
+    func audioOutputs() async throws -> AudioOutputsResponse {
+        let data = try await request("/api/audio/outputs")
+        return try decode(AudioOutputsResponse.self, from: data)
+    }
+
+    /// Switches the PC's default playback device.
+    @discardableResult
+    func setAudioOutput(id: String) async throws -> String {
+        let body = try JSONSerialization.data(withJSONObject: ["id": id])
+        let data = try await request("/api/audio/outputs", method: "POST", body: body)
+        let decoded = try decode(AudioOutputSetResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not switch the output device.") }
+        return decoded.message ?? "Switched output"
+    }
+
     /// Sets the PC's master output volume, 0–100.
     func setVolume(_ percent: Int) async throws -> Int {
         let body = try JSONSerialization.data(withJSONObject: ["volume": percent])
