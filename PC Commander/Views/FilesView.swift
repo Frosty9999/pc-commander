@@ -9,6 +9,7 @@ import PDFKit
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
+import VisionKit
 
 private enum FileSearchMode: String, CaseIterable, Identifiable {
     case name
@@ -91,6 +92,10 @@ private struct FolderView: View {
     @State private var showNewFolderPrompt = false
     @State private var newFolderName = ""
     @State private var showDiskUsage = false
+    @State private var showScanner = false
+    @State private var pendingScan: Data?
+    @State private var scanName = ""
+    @State private var showScanNamePrompt = false
 
     var body: some View {
         ZStack {
@@ -165,6 +170,7 @@ private struct FolderView: View {
         .confirmationDialog("Upload to this folder", isPresented: $showUploadOptions, titleVisibility: .visible) {
             Button("Photo library") { showPhotoPicker = true }
             Button("Choose file") { showFileImporter = true }
+            Button("Scan document") { startScanner() }
             Button("New folder") {
                 newFolderName = ""
                 showNewFolderPrompt = true
@@ -251,6 +257,81 @@ private struct FolderView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Creates the folder inside the one you're viewing.")
+        }
+        .fullScreenCover(isPresented: $showScanner) {
+            DocumentScannerView(
+                onFinish: { scan in
+                    showScanner = false
+                    handleScan(scan)
+                },
+                onCancel: { showScanner = false },
+                onFailure: { message in
+                    showScanner = false
+                    errorMessage = message
+                }
+            )
+            .ignoresSafeArea()
+        }
+        .alert("Name the scan", isPresented: $showScanNamePrompt) {
+            TextField("File name", text: $scanName)
+                .autocorrectionDisabled()
+            Button("Upload") {
+                let name = scanName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let data = pendingScan
+                pendingScan = nil
+                guard let data, !name.isEmpty else { return }
+                Task { await uploadScan(data, named: name) }
+            }
+            Button("Cancel", role: .cancel) { pendingScan = nil }
+        } message: {
+            Text("Saved as a PDF in this folder on the PC without replacing an existing file.")
+        }
+    }
+
+    private func startScanner() {
+        if VNDocumentCameraViewController.isSupported {
+            showScanner = true
+        } else {
+            errorMessage = "Document scanning isn't available on this device."
+        }
+    }
+
+    private func handleScan(_ scan: VNDocumentCameraScan) {
+        let document = PDFDocument()
+        for index in 0..<scan.pageCount {
+            let image = scan.imageOfPage(at: index)
+            if let page = PDFPage(image: image) {
+                document.insert(page, at: document.pageCount)
+            }
+        }
+        guard let data = document.dataRepresentation(), !data.isEmpty else {
+            errorMessage = "Could not build a PDF from the scan."
+            return
+        }
+        pendingScan = data
+        scanName = "Scan \(Self.timestamp())"
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if pendingScan != nil {
+                showScanNamePrompt = true
+            }
+        }
+    }
+
+    private func uploadScan(_ data: Data, named rawName: String) async {
+        guard let folder = listing?.path else { return }
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fileName = trimmed.lowercased().hasSuffix(".pdf") ? trimmed : trimmed + ".pdf"
+        isUploading = true
+        statusMessage = nil
+        defer { isUploading = false }
+        do {
+            let saved = try await app.uploadFile(name: fileName, folder: folder, data: data, unique: true)
+            statusMessage = "Uploaded \(saved) to this folder."
+            errorMessage = nil
+            await load()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -1503,4 +1584,41 @@ private struct ShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// The iPhone document scanner: captures and reviews pages, then hands the scan back.
+private struct DocumentScannerView: UIViewControllerRepresentable {
+    let onFinish: (VNDocumentCameraScan) -> Void
+    let onCancel: () -> Void
+    let onFailure: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
+        let controller = VNDocumentCameraViewController()
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: VNDocumentCameraViewController, context: Context) {}
+
+    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+        private let parent: DocumentScannerView
+
+        init(_ parent: DocumentScannerView) {
+            self.parent = parent
+        }
+
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+            parent.onFinish(scan)
+        }
+
+        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+            parent.onCancel()
+        }
+
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
+            parent.onFailure(error.localizedDescription)
+        }
+    }
 }

@@ -154,7 +154,7 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | GET | `/api/files/preview?path=&max_bytes=` | `{ name, size, truncated, text }` — the start of a text file (default and max 256 KB; `truncated` when the file is longer; 400 when the file looks binary) |
 | POST | `/api/torrents/control` | Body `{ "hash": "<torrent hash>", "action": "pause" \| "resume" }` → pauses or resumes that one torrent through the qBittorrent WebUI API (tries both the `pause`/`resume` and 5.x `stop`/`start` endpoints) → `{ ok, message }` |
 | GET | `/api/files/search?q=&limit=&mode=` | `{ query, items: [{ name, path, folder, is_dir, size, modified }], truncated }` — with `mode=name` (default) files and folders whose name contains `q`; with `mode=content` text files whose contents contain `q`, each item adding `line` and `snippet`. Walks under `file_roots` (default 50 results, max 200; name search stops after 60,000 entries or 10 s; content search caps 512 KB per file, 8 MB total and 15 s; `truncated: true` when cut short) |
-| POST | `/api/files/upload?path=&name=` | Raw body bytes (not JSON) are written as `name` into the folder `path` inside `file_roots`; replaces a file of the same name, max 100 MB → `{ ok, message, name, path, size }` |
+| POST | `/api/files/upload?path=&name=` | Raw body bytes (not JSON) are written as `name` into the folder `path` inside `file_roots`; replaces a file of the same name, max 100 MB; with `unique=1` an existing file is never replaced — "Name (2).ext" is chosen instead → `{ ok, message, name, path, size }` |
 | POST | `/api/files/rename` | Body `{ "path": "...", "name": "new name" }` → renames a file or folder inside `file_roots` (refuses an existing name and the roots themselves) → `{ ok, message, name, path }` |
 | POST | `/api/files/delete` | Body `{ "path": "..." }` → removes a file, or a folder and everything in it, inside `file_roots` (refuses the roots themselves) → `{ ok, message, name, path, is_dir }` |
 | POST | `/api/files/move` | Body `{ "path": "...", "destination": "<folder path>" }` → moves a file or folder into another folder inside `file_roots` (refuses an existing name, the roots themselves, moving into the same folder, and moving a folder inside itself) → `{ ok, message, name, path, folder }` |
@@ -367,6 +367,9 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
     reordered with Edit and dragged, unpinned by swipe or the minus button, and kept in
     UserDefaults; pinned buttons confirm destructive actions and are disabled offline,
     and pins for apps or commands that no longer exist on the PC are dropped.
+49. Added Scan document to the Files Upload menu: the iPhone document scanner captures
+    and reviews multiple pages, the app turns them into a PDF, asks for a name and uploads
+    it with `unique=1` so an existing file is never overwritten.
 
 ## Next up (roadmap)
 

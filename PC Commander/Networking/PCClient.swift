@@ -330,15 +330,20 @@ struct PCClient {
     }
 
     /// Sends a file from the phone into a folder inside the agent's file roots.
-    func uploadFile(name: String, folder: String, data: Data) async throws -> UploadResponse {
+    /// With unique, an existing file of the same name is never overwritten.
+    func uploadFile(name: String, folder: String, data: Data, unique: Bool = false) async throws -> UploadResponse {
+        var query = [
+            URLQueryItem(name: "path", value: folder),
+            URLQueryItem(name: "name", value: name),
+        ]
+        if unique {
+            query.append(URLQueryItem(name: "unique", value: "1"))
+        }
         let response = try await request(
             "/api/files/upload",
             method: "POST",
             body: data,
-            query: [
-                URLQueryItem(name: "path", value: folder),
-                URLQueryItem(name: "name", value: name),
-            ],
+            query: query,
             contentType: "application/octet-stream",
             timeout: 60
         )

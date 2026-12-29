@@ -2514,8 +2514,12 @@ def _clean_upload_name(name):
     return name
 
 
-def save_upload(folder, name, body):
-    """Writes an uploaded file into a folder inside the configured file roots."""
+def save_upload(folder, name, body, unique=False):
+    """Writes an uploaded file into a folder inside the configured file roots.
+
+    With unique=True an existing file is never overwritten: a numbered name
+    like "Scan (2).pdf" is chosen instead.
+    """
     clean = _clean_upload_name(name)
     root = _allowed_real_path(folder or "")
     if not os.path.isdir(root):
@@ -2523,6 +2527,17 @@ def save_upload(folder, name, body):
     target = os.path.join(root, clean)
     if not _within_any_root(target):
         raise PermissionError("that path is outside the configured file roots")
+    if unique and os.path.exists(target):
+        base, ext = os.path.splitext(clean)
+        counter = 2
+        while True:
+            candidate = f"{base} ({counter}){ext}"
+            candidate_path = os.path.join(root, candidate)
+            if not os.path.exists(candidate_path) and _within_any_root(candidate_path):
+                clean = candidate
+                target = candidate_path
+                break
+            counter += 1
     tmp_path = None
     try:
         fd, tmp_path = tempfile.mkstemp(dir=root, prefix=".pc-upload-", suffix=".part")
@@ -3130,6 +3145,7 @@ class Handler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
         folder = query.get("path", [""])[0]
         name = query.get("name", [""])[0]
+        unique = str(query.get("unique", ["0"])[0]).lower() in ("1", "true", "yes")
         label = f"upload {os.path.basename(name)}".strip()
         try:
             try:
@@ -3141,7 +3157,7 @@ class Handler(BaseHTTPRequestHandler):
             if length > MAX_UPLOAD_BYTES:
                 raise RuntimeError("that file is too large (max 100 MB)")
             body = self.rfile.read(length)
-            result = save_upload(folder, name, body)
+            result = save_upload(folder, name, body, unique=unique)
             message = f"saved {result['name']} ({result['size']} bytes)"
             ACTIVITY.record(label, True, message)
             payload = {"ok": True, "message": message}

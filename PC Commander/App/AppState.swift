@@ -524,9 +524,9 @@ final class AppState {
     }
 
     /// Uploads a file into a folder on the PC and returns the saved file's name.
-    func uploadFile(name: String, folder: String, data: Data) async throws -> String {
+    func uploadFile(name: String, folder: String, data: Data, unique: Bool = false) async throws -> String {
         guard let client else { throw PCError.notConfigured }
-        let result = try await client.uploadFile(name: name, folder: folder, data: data)
+        let result = try await client.uploadFile(name: name, folder: folder, data: data, unique: unique)
         return result.name ?? name
     }
 
