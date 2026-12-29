@@ -19,6 +19,7 @@ enum ControlCommand: String, CaseIterable, Codable, Identifiable {
     case volumeDown = "volume_down"
     case mute
     case emptyRecycleBin = "empty_recycle_bin"
+    case liveScreen = "live_screen"
 
     var id: String { rawValue }
 
@@ -35,6 +36,7 @@ enum ControlCommand: String, CaseIterable, Codable, Identifiable {
         case .volumeDown: return "Volume −"
         case .mute: return "Mute"
         case .emptyRecycleBin: return "Empty Recycle Bin"
+        case .liveScreen: return "Live screen"
         }
     }
 
@@ -51,12 +53,13 @@ enum ControlCommand: String, CaseIterable, Codable, Identifiable {
         case .volumeDown: return "speaker.minus.fill"
         case .mute: return "speaker.slash.fill"
         case .emptyRecycleBin: return "trash.fill"
+        case .liveScreen: return "play.rectangle.fill"
         }
     }
 
     var color: Color {
         switch self {
-        case .lock, .sleep: return Theme.blue
+        case .lock, .sleep, .liveScreen: return Theme.blue
         case .restart: return Theme.amber
         case .shutdown, .emptyRecycleBin: return Theme.red
         case .playPause, .previous, .next, .volumeUp, .volumeDown, .mute: return Theme.cyan
@@ -79,7 +82,10 @@ enum ControlCommand: String, CaseIterable, Codable, Identifiable {
 
     /// The string sent to the agent's action endpoint; nil for special actions.
     var agentAction: String? {
-        self == .emptyRecycleBin ? nil : rawValue
+        switch self {
+        case .emptyRecycleBin, .liveScreen: return nil
+        default: return rawValue
+        }
     }
 }
 
@@ -94,7 +100,8 @@ struct ControlItem: Identifiable {
     let confirmationMessage: String?
 
     var needsConfirmation: Bool { confirmationTitle != nil }
-    var isSpecialRecycleBin: Bool { agentAction == nil }
+    var isLiveScreen: Bool { id == ControlCommand.liveScreen.rawValue }
+    var isSpecialRecycleBin: Bool { agentAction == nil && !isLiveScreen }
 
     static func builtin(_ command: ControlCommand) -> ControlItem {
         ControlItem(

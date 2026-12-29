@@ -16,7 +16,8 @@ enum DownloadLiveActivity {
     static func sync(downloads: [DownloadItem], host: String) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
 
-        guard let current = downloads.max(by: { $0.rate < $1.rate }) else {
+        let active = downloads.filter { !$0.isRecent }
+        guard let current = active.max(by: { $0.rate < $1.rate }) else {
             endAll()
             return
         }

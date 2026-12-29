@@ -80,7 +80,11 @@ struct PinControlsView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.title)
                                             .font(.subheadline.weight(.semibold))
-                                        if item.needsConfirmation {
+                                        if item.isLiveScreen {
+                                            Text("Opens the live screen")
+                                                .font(.caption2)
+                                                .foregroundStyle(Theme.dimText)
+                                        } else if item.needsConfirmation {
                                             Text("Asks before running")
                                                 .font(.caption2)
                                                 .foregroundStyle(Theme.dimText)

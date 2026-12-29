@@ -8,6 +8,14 @@ import SwiftUI
 struct DownloadsView: View {
     @Environment(AppState.self) private var app
 
+    private var activeDownloads: [DownloadItem] {
+        app.downloads.filter { !$0.isRecent }
+    }
+
+    private var recentDownloads: [DownloadItem] {
+        app.downloads.filter(\.isRecent)
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -23,8 +31,20 @@ struct DownloadsView: View {
                                     .foregroundStyle(Theme.dimText)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            ForEach(app.downloads) { item in
-                                downloadCard(item)
+                            if !activeDownloads.isEmpty {
+                                SectionLabel("Active")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                ForEach(activeDownloads) { item in
+                                    downloadCard(item)
+                                }
+                            }
+                            if !recentDownloads.isEmpty {
+                                SectionLabel("Recently downloaded")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.top, activeDownloads.isEmpty ? 0 : 8)
+                                ForEach(recentDownloads) { item in
+                                    recentCard(item)
+                                }
                             }
                         }
                         .padding(16)
@@ -45,7 +65,7 @@ struct DownloadsView: View {
             Text(app.isReachable ? "Nothing downloading" : "PC offline")
                 .font(.headline)
             Text(app.isReachable
-                 ? "Active files in your watched download folders and qBittorrent torrents show up here."
+                 ? "Active transfers and files downloaded in the last 24 hours show up here, from the folders in the agent's download_dirs."
                  : "Reconnect to see live downloads.")
                 .font(.footnote)
                 .foregroundStyle(Theme.dimText)
@@ -102,6 +122,35 @@ struct DownloadsView: View {
                 }
             }
         }
+    }
+
+    private func recentCard(_ item: DownloadItem) -> some View {
+        Card {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.green)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(2)
+                    Text(recentDetail(item))
+                        .font(.caption)
+                        .foregroundStyle(Theme.dimText)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func recentDetail(_ item: DownloadItem) -> String {
+        let size = Fmt.bytes(item.size)
+        guard let modified = item.modified else { return size }
+        if Date().timeIntervalSince1970 - modified < 60 {
+            return "\(size) · Just now"
+        }
+        let when = Date(timeIntervalSince1970: modified)
+            .formatted(.relative(presentation: .named))
+        return "\(size) · \(when)"
     }
 
     private func torrentButton(_ item: DownloadItem) -> some View {

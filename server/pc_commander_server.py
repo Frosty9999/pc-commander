@@ -392,7 +392,12 @@ class GpuMonitor:
 # --------------------------------------------------------------------------
 
 class DownloadsMonitor:
-    """Reports files that are still being written, plus qBittorrent torrents."""
+    """Reports files that are still being written, qBittorrent torrents, and
+    recently finished downloads from the watched folders."""
+
+    TEMP_SUFFIXES = (".crdownload", ".part", ".tmp", ".download")
+    RECENT_WINDOW = 24 * 3600
+    RECENT_LIMIT = 20
 
     def __init__(self, config):
         self.config = config
@@ -421,9 +426,7 @@ class DownloadsMonitor:
                 if not entry.is_file(follow_symlinks=False):
                     continue
                 name = entry.name
-                if name.endswith((".crdownload", ".part", ".tmp", ".download")):
-                    # Still growing — include unconditionally.
-                    pass
+                is_temp = name.endswith(self.TEMP_SUFFIXES)
                 try:
                     st = entry.stat()
                 except Exception:
@@ -438,7 +441,7 @@ class DownloadsMonitor:
                     dt = now - prev[2]
                     rate = max(0.0, (st.st_size - prev[0]) / dt) if dt > 0 else 0.0
                 seen[entry.path] = (st.st_size, st.st_mtime, now, rate)
-                if rate > 0 or name.endswith((".crdownload", ".part", ".tmp", ".download")):
+                if rate > 0 or is_temp:
                     active.append({
                         "id": entry.path,
                         "name": name,
@@ -456,6 +459,39 @@ class DownloadsMonitor:
 
         active.sort(key=lambda d: d["rate"], reverse=True)
         return active
+
+    def recent(self, skip):
+        """Files finished in the watched folders in the last day, newest first."""
+        now = time.time()
+        items = []
+        for folder in self.config.get("download_dirs") or []:
+            if not os.path.isdir(folder):
+                continue
+            try:
+                entries = list(os.scandir(folder))
+            except Exception:
+                continue
+            for entry in entries:
+                if entry.path in skip or not entry.is_file(follow_symlinks=False):
+                    continue
+                if entry.name.endswith(self.TEMP_SUFFIXES):
+                    continue
+                try:
+                    st = entry.stat()
+                except Exception:
+                    continue
+                if now - st.st_mtime > self.RECENT_WINDOW:
+                    continue
+                items.append({
+                    "id": entry.path,
+                    "name": entry.name,
+                    "size": st.st_size,
+                    "rate": 0,
+                    "modified": st.st_mtime,
+                    "source": "recent",
+                })
+        items.sort(key=lambda d: d["modified"], reverse=True)
+        return items[:self.RECENT_LIMIT]
 
     def _qb_request(self, path, data=None, headers=None):
         qb = self.config.get("qbittorrent") or {}
@@ -569,7 +605,12 @@ class DownloadsMonitor:
         raise RuntimeError(f"qBittorrent did not accept the {action} request: {last_error}")
 
     def snapshot(self):
-        return {"items": self.scan() + self.torrents(), "time": time.time()}
+        active = self.scan()
+        skip = {d["id"] for d in active}
+        return {
+            "items": active + self.torrents() + self.recent(skip),
+            "time": time.time(),
+        }
 
 
 # --------------------------------------------------------------------------

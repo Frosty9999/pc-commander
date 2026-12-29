@@ -99,6 +99,7 @@ struct DownloadItem: Codable, Equatable, Identifiable {
     var state: String?
     var paused: Bool?
     var source: String
+    var modified: Double?
 
     /// 0...1 when the source reports progress, otherwise nil (indeterminate).
     var fraction: Double? {
@@ -109,6 +110,9 @@ struct DownloadItem: Codable, Equatable, Identifiable {
     var doneBytes: Double { done ?? 0 }
 
     var isTorrent: Bool { source == "qbittorrent" }
+
+    /// A file that finished downloading recently, listed for reference.
+    var isRecent: Bool { source == "recent" }
 
     var isPaused: Bool {
         if let paused { return paused }

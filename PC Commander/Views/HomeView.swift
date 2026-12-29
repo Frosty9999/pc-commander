@@ -11,6 +11,7 @@ struct HomeView: View {
     @State private var showFiles = false
     @State private var showActivity = false
     @State private var showPinEditor = false
+    @State private var showLiveScreen = false
     @State private var pendingPinnedConfirmation: ControlItem?
 
     var body: some View {
@@ -79,6 +80,9 @@ struct HomeView: View {
             .sheet(isPresented: $showPinEditor) {
                 PinControlsView()
             }
+            .sheet(isPresented: $showLiveScreen) {
+                LiveScreenView()
+            }
             .confirmationDialog(
                 pendingPinnedConfirmation?.confirmationTitle ?? "",
                 isPresented: Binding(
@@ -133,7 +137,9 @@ struct HomeView: View {
 
     private func pinnedButton(_ item: ControlItem) -> some View {
         Button {
-            if item.needsConfirmation {
+            if item.isLiveScreen {
+                showLiveScreen = true
+            } else if item.needsConfirmation {
                 pendingPinnedConfirmation = item
             } else {
                 Task { await runPinned(item) }
