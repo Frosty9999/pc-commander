@@ -46,6 +46,7 @@ final class AppState {
     private(set) var processes: [ProcessItem] = []
     private(set) var serverInfo: ServerInfo?
     private(set) var shortcuts = ShortcutsResponse(apps: [], commands: [])
+    let pinnedControls = PinnedControlsStore()
     private(set) var activity: [ActivityItem] = []
     private(set) var history: [CPUPoint] = []
 
@@ -307,6 +308,7 @@ final class AppState {
                 if let mac = info.macAddress, !mac.isEmpty {
                     wakeMac = mac
                 }
+                prunePinnedControls()
             }
             if let list = try? await client.displays(), !list.isEmpty {
                 displays = list
@@ -835,6 +837,18 @@ final class AppState {
             version: serverInfo?.version,
             features: serverInfo?.features
         )
+        prunePinnedControls()
+    }
+
+    /// Every Control action that exists for this PC right now: built-ins, launch apps, commands.
+    var controlItems: [ControlItem] {
+        ControlItem.available(apps: serverInfo?.apps ?? [], commands: serverInfo?.commands ?? [])
+    }
+
+    /// Removes pinned shortcuts whose app or command was removed from the PC.
+    private func prunePinnedControls() {
+        guard serverInfo != nil else { return }
+        pinnedControls.prune(keeping: Set(controlItems.map(\.id)))
     }
 
     // MARK: - Activity log

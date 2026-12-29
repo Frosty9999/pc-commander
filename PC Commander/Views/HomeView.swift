@@ -10,6 +10,8 @@ struct HomeView: View {
     @State private var showWakeHelp = false
     @State private var showFiles = false
     @State private var showActivity = false
+    @State private var showPinEditor = false
+    @State private var pendingPinnedConfirmation: ControlItem?
 
     var body: some View {
         NavigationStack {
@@ -20,6 +22,8 @@ struct HomeView: View {
                         statusBanner
 
                         if !app.isReachable { offlineCard }
+
+                        pinnedCard
 
                         if let snap = app.snapshot {
                             cpuCard(snap)
@@ -38,6 +42,14 @@ struct HomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showPinEditor = true
+                    } label: {
+                        Image(systemName: "pin")
+                            .foregroundStyle(Theme.cyan)
+                    }
+                    .accessibilityLabel("Pin controls to Home")
+
                     Button {
                         showActivity = true
                     } label: {
@@ -64,6 +76,102 @@ struct HomeView: View {
             .sheet(isPresented: $showActivity) {
                 ActivityLogView()
             }
+            .sheet(isPresented: $showPinEditor) {
+                PinControlsView()
+            }
+            .confirmationDialog(
+                pendingPinnedConfirmation?.confirmationTitle ?? "",
+                isPresented: Binding(
+                    get: { pendingPinnedConfirmation != nil },
+                    set: { if !$0 { pendingPinnedConfirmation = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let item = pendingPinnedConfirmation {
+                    Button(item.title, role: .destructive) {
+                        pendingPinnedConfirmation = nil
+                        Task { await runPinned(item) }
+                    }
+                    Button("Cancel", role: .cancel) { pendingPinnedConfirmation = nil }
+                }
+            } message: {
+                Text(pendingPinnedConfirmation?.confirmationMessage ?? "")
+            }
+        }
+    }
+
+    // MARK: - Pinned controls
+
+    private var pinnedItems: [ControlItem] {
+        let byID = Dictionary(app.controlItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return app.pinnedControls.ids.compactMap { byID[$0] }
+    }
+
+    private var pinnedCard: some View {
+        let items = pinnedItems
+        return Group {
+            if !items.isEmpty {
+                Card {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            SectionLabel("Pinned")
+                            Spacer()
+                            Button("Edit") { showPinEditor = true }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.cyan)
+                        }
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
+                            ForEach(items) { item in
+                                pinnedButton(item)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pinnedButton(_ item: ControlItem) -> some View {
+        Button {
+            if item.needsConfirmation {
+                pendingPinnedConfirmation = item
+            } else {
+                Task { await runPinned(item) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: item.icon)
+                Text(item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(item.color.opacity(0.15))
+            )
+            .foregroundStyle(item.color)
+        }
+        .buttonStyle(.plain)
+        .disabled(!app.isReachable)
+        .opacity(app.isReachable ? 1 : 0.45)
+        .contextMenu {
+            Button(role: .destructive) {
+                app.pinnedControls.unpin(item.id)
+            } label: {
+                Label("Unpin", systemImage: "pin.slash")
+            }
+        }
+    }
+
+    private func runPinned(_ item: ControlItem) async {
+        if item.isSpecialRecycleBin {
+            await app.emptyRecycleBin()
+        } else if let action = item.agentAction {
+            await app.perform(action)
         }
     }
 
