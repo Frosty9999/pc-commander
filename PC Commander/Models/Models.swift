@@ -86,11 +86,12 @@ struct NowPlaying: Codable, Equatable {
 struct DownloadsResponse: Codable, Equatable {
     var items: [DownloadItem]
     var time: Double
+    var recent: [DownloadItem]?
     var todayBytes: Double?
     var todayFiles: Int?
 
     enum CodingKeys: String, CodingKey {
-        case items, time
+        case items, time, recent
         case todayBytes = "today_bytes"
         case todayFiles = "today_files"
     }
@@ -118,9 +119,6 @@ struct DownloadItem: Codable, Equatable, Identifiable {
     var doneBytes: Double { done ?? 0 }
 
     var isTorrent: Bool { source == "qbittorrent" }
-
-    /// A file that finished downloading recently, listed for reference.
-    var isRecent: Bool { source == "recent" }
 
     var isPaused: Bool {
         if let paused { return paused }

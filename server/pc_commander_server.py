@@ -637,7 +637,8 @@ class DownloadsMonitor:
         skip = {d["id"] for d in active}
         today_bytes, today_files = self.today_summary(skip)
         return {
-            "items": active + self.torrents() + self.recent(skip),
+            "items": active + self.torrents(),
+            "recent": self.recent(skip),
             "today_bytes": today_bytes,
             "today_files": today_files,
             "time": time.time(),

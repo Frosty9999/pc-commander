@@ -143,7 +143,7 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 |---|---|---|
 | GET | `/api/ping` | `{ ok, host }` — reachability check, no auth |
 | GET | `/api/status` | Current snapshot: `host`, `os`, `uptime`, `cpu`, `cores`, `memory_used`, `memory_total`, `memory_percent`, `disks[]`, `network{rx_rate,tx_rate}`, `battery{percent,plugged}`, `gpu{name,percent,memory_used,memory_total}` (null without an NVIDIA GPU), `cursor{x,y}` (current cursor pixel or null), `now_playing{title,artist}` (null when nothing is playing), `time` |
-| GET | `/api/downloads` | `{ items: [...], today_bytes, today_files, time }` — disk items have `name`, `size`, `rate`, `modified`, `source: "disk"`; torrents add `done`, `progress`, `eta`, `state`, `source: "qbittorrent"`; files finished in the watched folders in the last 24 hours (up to 20, newest first) have `size`, `modified`, `source: "recent"`; `today_bytes` and `today_files` cover files finished in the watched folders since local midnight on the PC |
+| GET | `/api/downloads` | `{ items: [...], recent: [...], today_bytes, today_files, time }` — `items` holds only active transfers: disk items have `name`, `size`, `rate`, `modified`, `source: "disk"`; torrents add `done`, `progress`, `eta`, `state`, `source: "qbittorrent"`; `recent` lists files finished in the watched folders in the last 24 hours (up to 20, newest first) with `size`, `modified`, `source: "recent"`; `today_bytes` and `today_files` cover files finished in the watched folders since local midnight on the PC |
 | GET | `/api/config` | `{ apps: [names], commands: [names], host, mac_address, screen{width,height}, version, features[] }` — `version` is the agent version (currently `1.1`) and `features` lists what it supports; both absent on older agents |
 | GET | `/api/processes` | `{ processes: [{ pid, name, memory, cpu }], time }` — top 15 by memory merged with top 15 by CPU |
 | GET | `/api/screenshot?display=` | JPEG image of the chosen display (`display` is the 0-based index from `/api/displays`; default 0 = primary) (not JSON) |
@@ -396,6 +396,10 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
     bytes and count of files finished in the watched folders since local midnight
     (`today_bytes`, `today_files`), and the app shows them with the current combined download
     rate and a sparkline of the speed sampled on each poll.
+57. Kept finished files out of the active transfer list: `/api/downloads` now returns them
+    in a separate `recent` array instead of `items`, so they are never shown as transfers
+    with spinners or picked up by the downloads Live Activity, including on older app
+    builds that don't know about them.
 
 ## Next up (roadmap)
 

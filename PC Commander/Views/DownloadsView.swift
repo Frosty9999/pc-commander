@@ -9,11 +9,11 @@ struct DownloadsView: View {
     @Environment(AppState.self) private var app
 
     private var activeDownloads: [DownloadItem] {
-        app.downloads.filter { !$0.isRecent }
+        app.downloads
     }
 
     private var recentDownloads: [DownloadItem] {
-        app.downloads.filter(\.isRecent)
+        app.recentDownloads
     }
 
     var body: some View {
@@ -25,7 +25,7 @@ struct DownloadsView: View {
                         if app.isReachable {
                             summaryCard
                         }
-                        if app.downloads.isEmpty {
+                        if activeDownloads.isEmpty && recentDownloads.isEmpty {
                             emptyState
                         } else {
                             if let message = app.torrentMessage {
@@ -61,7 +61,7 @@ struct DownloadsView: View {
     }
 
     private var summaryCard: some View {
-        let speed = app.downloads.filter { !$0.isRecent }.reduce(0) { $0 + $1.rate }
+        let speed = app.downloads.reduce(0) { $0 + $1.rate }
         let peak = max(app.downloadSpeedHistory.max() ?? 0, 1)
         return Card {
             VStack(alignment: .leading, spacing: 12) {

@@ -43,6 +43,7 @@ final class AppState {
 
     private(set) var snapshot: ServerSnapshot?
     private(set) var downloads: [DownloadItem] = []
+    private(set) var recentDownloads: [DownloadItem] = []
     private(set) var todayDownloadBytes: Double = 0
     private(set) var todayDownloadFiles: Int = 0
     private(set) var downloadSpeedHistory: [Double] = []
@@ -198,6 +199,7 @@ final class AppState {
         stop()
         snapshot = nil
         downloads = []
+        recentDownloads = []
         todayDownloadBytes = 0
         todayDownloadFiles = 0
         downloadSpeedHistory = []
@@ -894,9 +896,10 @@ final class AppState {
     /// Stores a downloads reply, keeps today's summary and records this poll's speed.
     private func applyDownloads(_ response: DownloadsResponse) {
         downloads = response.items
+        recentDownloads = response.recent ?? []
         if let bytes = response.todayBytes { todayDownloadBytes = bytes }
         if let files = response.todayFiles { todayDownloadFiles = files }
-        let speed = response.items.filter { !$0.isRecent }.reduce(0) { $0 + $1.rate }
+        let speed = response.items.reduce(0) { $0 + $1.rate }
         downloadSpeedHistory.append(speed)
         if downloadSpeedHistory.count > 60 {
             downloadSpeedHistory.removeFirst(downloadSpeedHistory.count - 60)
