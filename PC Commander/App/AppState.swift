@@ -895,16 +895,19 @@ final class AppState {
 
     /// Stores a downloads reply, keeps today's summary and records this poll's speed.
     private func applyDownloads(_ response: DownloadsResponse) {
-        downloads = response.items
-        recentDownloads = response.recent ?? []
+        // Older agents send finished files inside items tagged "recent"; keep them
+        // out of the active transfers either way.
+        let active = response.items.filter { !$0.isRecent }
+        downloads = active
+        recentDownloads = response.items.filter(\.isRecent) + (response.recent ?? [])
         if let bytes = response.todayBytes { todayDownloadBytes = bytes }
         if let files = response.todayFiles { todayDownloadFiles = files }
-        let speed = response.items.reduce(0) { $0 + $1.rate }
+        let speed = active.reduce(0) { $0 + $1.rate }
         downloadSpeedHistory.append(speed)
         if downloadSpeedHistory.count > 60 {
             downloadSpeedHistory.removeFirst(downloadSpeedHistory.count - 60)
         }
-        DownloadLiveActivity.sync(downloads: response.items, host: snapshot?.host ?? serverInfo?.host ?? "")
+        DownloadLiveActivity.sync(downloads: active, host: snapshot?.host ?? serverInfo?.host ?? "")
     }
 
     func refreshDownloads() async {

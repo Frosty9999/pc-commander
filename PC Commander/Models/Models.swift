@@ -120,6 +120,9 @@ struct DownloadItem: Codable, Equatable, Identifiable {
 
     var isTorrent: Bool { source == "qbittorrent" }
 
+    /// A file that finished downloading recently, listed for reference.
+    var isRecent: Bool { source == "recent" }
+
     var isPaused: Bool {
         if let paused { return paused }
         guard let state = state?.lowercased() else { return false }

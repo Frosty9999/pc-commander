@@ -399,7 +399,9 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
 57. Kept finished files out of the active transfer list: `/api/downloads` now returns them
     in a separate `recent` array instead of `items`, so they are never shown as transfers
     with spinners or picked up by the downloads Live Activity, including on older app
-    builds that don't know about them.
+    builds that don't know about them. The app also drops any `source: "recent"` items it
+    still receives inside `items` from an older agent, so mismatched versions show no
+    phantom downloads either.
 
 ## Next up (roadmap)
 
