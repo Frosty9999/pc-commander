@@ -19,11 +19,65 @@ private enum FileSearchMode: String, CaseIterable, Identifiable {
     var label: String { self == .name ? "Names" : "Contents" }
 }
 
+private enum FileSortKey: String, CaseIterable, Identifiable {
+    case name
+    case modified
+    case size
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .name: return "Name"
+        case .modified: return "Date modified"
+        case .size: return "Size"
+        }
+    }
+}
+
+/// The fields a file listing row can be sorted by.
+private protocol SortableFileItem {
+    var name: String { get }
+    var isDir: Bool { get }
+    var size: Double { get }
+    var modified: Double { get }
+}
+
+extension FileEntry: SortableFileItem {}
+extension SearchResult: SortableFileItem {}
+
+/// Orders folders first, then by the chosen field, ascending or descending.
+private func sortedFiles<T: SortableFileItem>(_ items: [T], key: FileSortKey, ascending: Bool) -> [T] {
+    items.sorted { lhs, rhs in
+        if lhs.isDir != rhs.isDir { return lhs.isDir }
+        let primary: ComparisonResult
+        switch key {
+        case .name:
+            primary = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+        case .modified:
+            primary = compareNumbers(lhs.modified, rhs.modified)
+        case .size:
+            primary = compareNumbers(lhs.size, rhs.size)
+        }
+        if primary == .orderedSame {
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+        return ascending ? primary == .orderedAscending : primary == .orderedDescending
+    }
+}
+
+private func compareNumbers(_ lhs: Double, _ rhs: Double) -> ComparisonResult {
+    if lhs == rhs { return .orderedSame }
+    return lhs < rhs ? .orderedAscending : .orderedDescending
+}
+
 /// Browser for folders inside the agent's configured file roots.
 struct FilesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
     @State private var searchMode: FileSearchMode = .name
+    @AppStorage("pc.commander.fileSortKey") private var sortKey: FileSortKey = .name
+    @AppStorage("pc.commander.fileSortAscending") private var sortAscending = true
 
     private var trimmedSearch: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -56,6 +110,9 @@ struct FilesView: View {
                 prompt: "Search the PC"
             )
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    sortMenu
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .foregroundStyle(Theme.cyan)
@@ -63,6 +120,49 @@ struct FilesView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Section("Sort by") {
+                ForEach(FileSortKey.allCases) { key in
+                    Button {
+                        sortKey = key
+                    } label: {
+                        if sortKey == key {
+                            Label(key.title, systemImage: "checkmark")
+                        } else {
+                            Text(key.title)
+                        }
+                    }
+                }
+            }
+            Section("Order") {
+                Button {
+                    sortAscending = true
+                } label: {
+                    if sortAscending {
+                        Label("Ascending", systemImage: "checkmark")
+                    } else {
+                        Text("Ascending")
+                    }
+                }
+                Button {
+                    sortAscending = false
+                } label: {
+                    if !sortAscending {
+                        Label("Descending", systemImage: "checkmark")
+                    } else {
+                        Text("Descending")
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .foregroundStyle(Theme.cyan)
+        }
+        .accessibilityLabel("Sort files")
+        .accessibilityValue("\(sortKey.title), \(sortAscending ? "ascending" : "descending")")
     }
 }
 
@@ -96,6 +196,13 @@ private struct FolderView: View {
     @State private var pendingScan: Data?
     @State private var scanName = ""
     @State private var showScanNamePrompt = false
+    @AppStorage("pc.commander.fileSortKey") private var sortKey: FileSortKey = .name
+    @AppStorage("pc.commander.fileSortAscending") private var sortAscending = true
+
+    private var sortedEntries: [FileEntry] {
+        guard let listing else { return [] }
+        return sortedFiles(listing.entries, key: sortKey, ascending: sortAscending)
+    }
 
     var body: some View {
         ZStack {
@@ -136,7 +243,7 @@ private struct FolderView: View {
                                 .foregroundStyle(Theme.dimText)
                                 .padding(.top, 60)
                         } else {
-                            ForEach(listing.entries) { entry in
+                            ForEach(sortedEntries) { entry in
                                 row(entry)
                             }
                         }
@@ -852,6 +959,12 @@ private struct SearchResultsView: View {
     @State private var pdfPreview: PDFPreviewPayload?
     @State private var mediaPreview: MediaPreviewPayload?
     @State private var sharePayload: SharePayload?
+    @AppStorage("pc.commander.fileSortKey") private var sortKey: FileSortKey = .name
+    @AppStorage("pc.commander.fileSortAscending") private var sortAscending = true
+
+    private var sortedItems: [SearchResult] {
+        sortedFiles(items, key: sortKey, ascending: sortAscending)
+    }
 
     var body: some View {
         ZStack {
@@ -886,7 +999,7 @@ private struct SearchResultsView: View {
                                 .foregroundStyle(Theme.dimText)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        ForEach(items) { item in
+                        ForEach(sortedItems) { item in
                             row(item)
                         }
                     }
