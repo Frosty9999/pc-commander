@@ -499,6 +499,15 @@ struct UploadResponse: Codable {
     var size: Double?
 }
 
+struct SaveTextResponse: Codable {
+    var ok: Bool
+    var message: String?
+    var error: String?
+    var name: String?
+    var size: Double?
+    var backup: String?
+}
+
 enum PCError: LocalizedError {
     case notConfigured
     case badAddress

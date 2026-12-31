@@ -594,6 +594,12 @@ final class AppState {
         return try await client.previewTextFile(path: path)
     }
 
+    /// Writes edited text back to a file on the PC; the agent keeps a .bak copy.
+    func saveTextFile(path: String, text: String) async throws -> SaveTextResponse {
+        guard let client else { throw PCError.notConfigured }
+        return try await client.saveTextFile(path: path, text: text)
+    }
+
     /// Uploads a file into a folder on the PC and returns the saved file's name.
     func uploadFile(name: String, folder: String, data: Data, unique: Bool = false) async throws -> String {
         guard let client else { throw PCError.notConfigured }

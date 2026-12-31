@@ -140,7 +140,7 @@ struct SettingsView: View {
     // MARK: - Compatibility
 
     /// The app's expected agent version, shown only to explain an update.
-    private static let expectedAgentVersion = "1.2"
+    private static let expectedAgentVersion = "1.3"
 
     private var compatibilityCard: some View {
         Card {

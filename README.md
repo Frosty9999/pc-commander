@@ -144,7 +144,7 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | GET | `/api/ping` | `{ ok, host }` — reachability check, no auth |
 | GET | `/api/status` | Current snapshot: `host`, `os`, `uptime`, `cpu`, `cores`, `memory_used`, `memory_total`, `memory_percent`, `disks[]`, `network{rx_rate,tx_rate}`, `battery{percent,plugged}`, `gpu{name,percent,memory_used,memory_total}` (null without an NVIDIA GPU), `cursor{x,y}` (current cursor pixel or null), `now_playing{title,artist}` (null when nothing is playing), `time` |
 | GET | `/api/downloads` | `{ items: [...], recent: [...], today_bytes, today_files, time }` — `items` holds only active transfers: disk items have `name`, `size`, `rate`, `modified`, `source: "disk"`; torrents add `done`, `progress`, `eta`, `state`, `source: "qbittorrent"`; `recent` lists files finished in the watched folders in the last 24 hours (up to 20, newest first) with `size`, `modified`, `source: "recent"`; `today_bytes` and `today_files` cover files finished in the watched folders since local midnight on the PC |
-| GET | `/api/config` | `{ apps: [names], commands: [names], host, mac_address, screen{width,height}, version, features[] }` — `version` is the agent version (currently `1.2`) and `features` lists what it supports; both absent on older agents |
+| GET | `/api/config` | `{ apps: [names], commands: [names], host, mac_address, screen{width,height}, version, features[] }` — `version` is the agent version (currently `1.3`) and `features` lists what it supports; both absent on older agents |
 | GET | `/api/agent/update` | Downloads `pc_commander_server.py` from the project's GitHub and compares versions → `{ current, latest, available, url }`; 502 with `error` when GitHub cannot be reached |
 | POST | `/api/agent/update` | Downloads the latest agent, validates it, replaces its own script, restarts itself and replies first → `{ ok, current, latest, updated, message }`; `updated` is false when already on the latest version |
 | GET | `/api/processes` | `{ processes: [{ pid, name, memory, cpu }], time }` — top 15 by memory merged with top 15 by CPU |
@@ -161,6 +161,7 @@ All endpoints except `/api/ping` require the header `X-PC-Token: <token>`
 | POST | `/api/files/delete` | Body `{ "path": "..." }` → removes a file, or a folder and everything in it, inside `file_roots` (refuses the roots themselves) → `{ ok, message, name, path, is_dir }` |
 | POST | `/api/files/move` | Body `{ "path": "...", "destination": "<folder path>" }` → moves a file or folder into another folder inside `file_roots` (refuses an existing name, the roots themselves, moving into the same folder, and moving a folder inside itself) → `{ ok, message, name, path, folder }` |
 | POST | `/api/files/mkdir` | Body `{ "path": "<folder>", "name": "..." }` → creates a new folder inside `file_roots` (refuses an existing name) → `{ ok, message, name, path, folder }` |
+| POST | `/api/files/save` | Body `{ "path": "<file>", "text": "..." }` → overwrites a text file inside `file_roots` (max 512 KB, must not be binary), keeping the old contents as `<name>.bak` → `{ ok, message, name, size, backup }` |
 | GET | `/api/timer` | `{ active, action, remaining, total, ends_at }` — current sleep timer state and seconds left |
 | POST | `/api/timer` | Body `{ "action": "sleep" \| "shutdown", "delay_seconds": 900 }` → `{ ok, message, timer }`; schedules the action (1 s–24 h) |
 | POST | `/api/timer/cancel` | Cancels the timer → `{ ok, message, timer }` |
@@ -413,6 +414,11 @@ Actions: `play_pause`, `next`, `previous`, `stop`, `volume_up`, `volume_down`, `
     new version and restarts (the tray launcher starts a fresh agent when it exits, and the
     new process retries binding the port for a few seconds). Settings shows the current
     and latest versions and asks before updating. Agent version is now 1.2.
+60. Added editing of text files from the Files browser: the text preview gets an Edit
+    button (hidden for truncated previews) that switches to a monospaced editor with Save
+    and Cancel; Save sends `POST /api/files/save`, which backs the old file up as
+    `<name>.bak` and replaces it atomically, and the preview shows a green confirmation
+    with the backup name. Agent version is now 1.3.
 
 ## Next up (roadmap)
 

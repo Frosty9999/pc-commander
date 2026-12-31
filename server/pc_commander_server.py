@@ -82,7 +82,7 @@ IS_WINDOWS = sys.platform == "win32"
 
 # Reported to the app so Settings can show what this agent supports and older
 # app/agent pairs can explain when a feature needs an updated agent.
-AGENT_VERSION = "1.2"
+AGENT_VERSION = "1.3"
 AGENT_FEATURES = [
     "Live stats",
     "Downloads",
@@ -94,6 +94,7 @@ AGENT_FEATURES = [
     "File search",
     "Content search",
     "File preview",
+    "Text file editing",
     "File management",
     "File upload",
     "Folder zip download",
@@ -2392,6 +2393,44 @@ def preview_text_file(path, max_bytes=TEXT_PREVIEW_MAX_BYTES):
     }
 
 
+TEXT_SAVE_MAX_BYTES = 512 * 1024
+
+
+def write_text_file(path, text):
+    """Overwrites a text file under the file roots, keeping a .bak copy of the old one."""
+    real = _allowed_real_path(path)
+    if not os.path.isfile(real):
+        raise RuntimeError("that file no longer exists")
+    if not isinstance(text, str):
+        raise RuntimeError("text is required")
+    data = text.encode("utf-8")
+    if len(data) > TEXT_SAVE_MAX_BYTES:
+        raise RuntimeError(f"the text is too large to save (max {TEXT_SAVE_MAX_BYTES // 1024} KB)")
+    if b"\x00" in data[:4096]:
+        raise RuntimeError("the text contains null characters")
+    backup = real + ".bak"
+    try:
+        shutil.copy2(real, backup)
+    except Exception as e:
+        raise RuntimeError(f"could not back up the file before saving: {e}")
+    tmp = real + ".tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, real)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    return {
+        "name": os.path.basename(real),
+        "size": len(data),
+        "backup": os.path.basename(backup),
+    }
+
+
 def rename_entry(path, new_name):
     """Renames a file or folder inside the configured file roots."""
     real = _allowed_real_path(path)
@@ -3121,6 +3160,8 @@ def _activity_label(path, data):
         return f"move {source} to {folder}".strip()
     if path == "/api/files/mkdir":
         return f"create folder {data.get('name', '')}".strip()
+    if path == "/api/files/save":
+        return f"edit {os.path.basename(str(data.get('path') or ''))}".strip()
     if path == "/api/torrents/control":
         action = str(data.get("action", "")).strip().lower()
         short = str(data.get("hash", ""))[:8]
@@ -3612,6 +3653,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/files/mkdir":
             result = create_folder(data.get("path", ""), data.get("name", ""))
             payload = {"ok": True, "message": f"created folder {result['name']}"}
+            payload.update(result)
+            return 200, payload
+        if self.path == "/api/files/save":
+            result = write_text_file(data.get("path", ""), data.get("text", None))
+            payload = {
+                "ok": True,
+                "message": f"saved {result['name']} (backup kept as {result['backup']})",
+            }
             payload.update(result)
             return 200, payload
         if self.path == "/api/torrents/control":

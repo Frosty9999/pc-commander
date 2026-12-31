@@ -84,6 +84,7 @@ struct PCClient {
             if cleaned.contains("download") { return "file downloads and zip downloads" }
             if cleaned.contains("search") { return "file and content search" }
             if cleaned.contains("preview") { return "file preview" }
+            if cleaned.contains("save") { return "editing text files" }
             if cleaned.contains("usage") { return "disk usage" }
             if cleaned.contains("upload") { return "file upload" }
             if cleaned.contains("rename") { return "file rename" }
@@ -276,6 +277,15 @@ struct PCClient {
             ]
         )
         return try decode(FileTextPreview.self, from: data)
+    }
+
+    /// Writes new contents to a text file inside the agent's roots; the agent keeps a .bak copy.
+    func saveTextFile(path: String, text: String) async throws -> SaveTextResponse {
+        let body = try JSONSerialization.data(withJSONObject: ["path": path, "text": text])
+        let data = try await request("/api/files/save", method: "POST", body: body, timeout: 30)
+        let decoded = try decode(SaveTextResponse.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "Could not save the file.") }
+        return decoded
     }
 
     /// Pauses or resumes one qBittorrent torrent, by its hash.

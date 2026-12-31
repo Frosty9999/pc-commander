@@ -690,6 +690,7 @@ private struct FolderView: View {
                 let preview = try await app.previewTextFile(path: entry.path)
                 textPreview = TextPreviewPayload(
                     name: entry.name,
+                    path: entry.path,
                     text: preview.text,
                     size: preview.size,
                     truncated: preview.truncated
@@ -1180,6 +1181,7 @@ private struct SearchResultsView: View {
                 let preview = try await app.previewTextFile(path: item.path)
                 textPreview = TextPreviewPayload(
                     name: item.name,
+                    path: item.path,
                     text: preview.text,
                     size: preview.size,
                     truncated: preview.truncated,
@@ -1239,6 +1241,7 @@ private struct PreviewPayload: Identifiable {
 private struct TextPreviewPayload: Identifiable {
     let id = UUID()
     let name: String
+    let path: String
     let text: String
     let size: Double
     let truncated: Bool
@@ -1304,40 +1307,109 @@ private struct ImagePreviewView: View {
 }
 
 private struct TextPreviewView: View {
+    @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
     let payload: TextPreviewPayload
+
+    @State private var isEditing = false
+    @State private var draft = ""
+    @State private var savedText: String?
+    @State private var isSaving = false
+    @State private var saveError: String?
+    @State private var savedMessage: String?
+
+    private var shownText: String { savedText ?? payload.text }
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Theme.background.ignoresSafeArea()
-                ScrollView([.horizontal, .vertical]) {
-                    previewText
+                if isEditing {
+                    TextEditor(text: $draft)
                         .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
+                        .scrollContentBackground(.hidden)
+                        .foregroundStyle(.white)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .padding(10)
+                        .background(Theme.card)
+                        .padding(8)
+                } else {
+                    ScrollView([.horizontal, .vertical]) {
+                        previewText
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) { footer }
             .navigationTitle(payload.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                if isEditing {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            saveError = nil
+                            isEditing = false
+                        }
                         .foregroundStyle(Theme.cyan)
+                        .disabled(isSaving)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        if isSaving {
+                            ProgressView()
+                                .tint(Theme.cyan)
+                        } else {
+                            Button("Save") {
+                                Task { await save() }
+                            }
+                            .foregroundStyle(Theme.cyan)
+                        }
+                    }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                            .foregroundStyle(Theme.cyan)
+                    }
+                    if !payload.truncated {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Edit") {
+                                draft = shownText
+                                saveError = nil
+                                savedMessage = nil
+                                isEditing = true
+                            }
+                            .foregroundStyle(Theme.cyan)
+                        }
+                    }
                 }
             }
         }
         .preferredColorScheme(.dark)
     }
 
+    private func save() async {
+        isSaving = true
+        saveError = nil
+        defer { isSaving = false }
+        do {
+            let result = try await app.saveTextFile(path: payload.path, text: draft)
+            savedText = draft
+            savedMessage = "Saved to the PC. Backup kept as \(result.backup ?? "\(payload.name).bak")."
+            isEditing = false
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
     /// The file text, with the search word highlighted and the hit's line marked.
     private var previewText: Text {
         guard let highlight = payload.highlight, !highlight.isEmpty else {
-            return Text(payload.text).foregroundStyle(.white)
+            return Text(shownText).foregroundStyle(.white)
         }
-        let lines = payload.text.components(separatedBy: "\n")
+        let lines = shownText.components(separatedBy: "\n")
         var result = Text("")
         for (index, lineText) in lines.enumerated() {
             let number = index + 1
@@ -1351,24 +1423,41 @@ private struct TextPreviewView: View {
     }
 
     private var footer: some View {
-        HStack {
-            Text(Fmt.bytes(payload.size))
-                .font(.caption)
-                .foregroundStyle(Theme.dimText)
-            if let line = payload.line {
-                Text("· Match on line \(line)")
-                    .font(.caption)
-                    .foregroundStyle(Theme.amber)
+        VStack(alignment: .leading, spacing: 6) {
+            if let savedMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Theme.green)
+                    Text(savedMessage)
+                        .font(.caption)
+                        .foregroundStyle(Theme.green)
+                }
             }
-            Spacer()
-            if payload.truncated {
-                Text("Showing the first \(Fmt.bytes(Double(payload.text.utf8.count)))")
+            if let saveError {
+                Text(saveError)
                     .font(.caption)
-                    .foregroundStyle(Theme.amber)
+                    .foregroundStyle(Theme.red)
+            }
+            HStack {
+                Text(isEditing ? "Editing" : Fmt.bytes(payload.size))
+                    .font(.caption)
+                    .foregroundStyle(Theme.dimText)
+                if let line = payload.line, !isEditing {
+                    Text("· Match on line \(line)")
+                        .font(.caption)
+                        .foregroundStyle(Theme.amber)
+                }
+                Spacer()
+                if payload.truncated && !isEditing {
+                    Text("Showing the first \(Fmt.bytes(Double(payload.text.utf8.count)))")
+                        .font(.caption)
+                        .foregroundStyle(Theme.amber)
+                }
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card)
     }
 }
