@@ -114,6 +114,7 @@ struct PCClient {
         case "api/recycle-bin/empty": return "emptying the Recycle Bin"
         case "api/torrents/control": return "torrent pause and resume"
         case "api/shortcuts": return "launch button management"
+        case "api/agent/update": return "updating the agent from the app"
         case "api/activity": return "the activity log"
         case "api/action": return "remote actions"
         default: return nil
@@ -496,6 +497,25 @@ struct PCClient {
     func shortcuts() async throws -> ShortcutsResponse {
         let data = try await request("/api/shortcuts")
         return try decode(ShortcutsResponse.self, from: data)
+    }
+
+    /// Compares the agent's version with the latest one published on GitHub.
+    func checkAgentUpdate() async throws -> AgentUpdateInfo {
+        let data = try await request("/api/agent/update", timeout: 25)
+        return try decode(AgentUpdateInfo.self, from: data)
+    }
+
+    /// Asks the PC's agent to download the latest version and restart itself.
+    func updateAgent() async throws -> AgentUpdateResult {
+        let data = try await request(
+            "/api/agent/update",
+            method: "POST",
+            body: Data("{}".utf8),
+            timeout: 40
+        )
+        let decoded = try decode(AgentUpdateResult.self, from: data)
+        if !decoded.ok { throw PCError.server(decoded.error ?? "The agent could not update itself.") }
+        return decoded
     }
 
     /// Adds, renames or removes a whitelisted app/command on the PC.

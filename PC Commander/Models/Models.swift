@@ -459,6 +459,24 @@ struct ActionResponse: Codable {
     var error: String?
 }
 
+/// The agent's version compared with the one published on GitHub.
+struct AgentUpdateInfo: Codable, Equatable {
+    var current: String
+    var latest: String
+    var available: Bool
+    var url: String?
+}
+
+/// The agent's reply after downloading the latest version and restarting.
+struct AgentUpdateResult: Codable, Equatable {
+    var ok: Bool
+    var current: String?
+    var latest: String?
+    var updated: Bool?
+    var message: String?
+    var error: String?
+}
+
 struct ActivityItem: Codable, Equatable, Identifiable {
     var id: Int
     var time: Double

@@ -242,6 +242,9 @@ final class AppState {
         history = []
         isReachable = false
         lastError = nil
+        agentUpdateInfo = nil
+        agentUpdateMessage = nil
+        agentUpdateError = nil
         DownloadLiveActivity.endAll()
         endBackgroundWork()
         widgetDefaults?.removeObject(forKey: "pc.widget.snapshot")
@@ -323,6 +326,61 @@ final class AppState {
                     selectedDisplay = list.first?.index ?? 0
                 }
             }
+        }
+    }
+
+    var agentUpdateInfo: AgentUpdateInfo?
+    var agentUpdateMessage: String?
+    var agentUpdateError: String?
+    var isCheckingAgentUpdate = false
+    var isUpdatingAgent = false
+
+    /// Asks the agent which version GitHub has, for the Settings update button.
+    func checkAgentUpdate() async {
+        guard let client, !isCheckingAgentUpdate else { return }
+        isCheckingAgentUpdate = true
+        agentUpdateMessage = nil
+        defer { isCheckingAgentUpdate = false }
+        do {
+            agentUpdateInfo = try await client.checkAgentUpdate()
+            agentUpdateError = nil
+        } catch {
+            agentUpdateInfo = nil
+            agentUpdateError = error.localizedDescription
+        }
+    }
+
+    /// Has the agent download the latest version and restart itself.
+    @discardableResult
+    func updateAgent() async -> Bool {
+        guard let client, !isUpdatingAgent else { return false }
+        isUpdatingAgent = true
+        agentUpdateMessage = nil
+        agentUpdateError = nil
+        defer { isUpdatingAgent = false }
+        do {
+            let result = try await client.updateAgent()
+            if result.updated == false {
+                agentUpdateMessage = result.message ?? "The agent is already up to date."
+            } else {
+                let version = result.latest ?? "the latest version"
+                let doneMessage = "Updated to version \(version). The agent restarted."
+                // Give the new agent a moment to bind the port, then read its config.
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                refreshConfig()
+                await checkAgentUpdate()
+                var retries = 0
+                while agentUpdateError != nil && retries < 4 {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    await checkAgentUpdate()
+                    retries += 1
+                }
+                agentUpdateMessage = doneMessage
+            }
+            return true
+        } catch {
+            agentUpdateError = error.localizedDescription
+            return false
         }
     }
 

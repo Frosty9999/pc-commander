@@ -17,6 +17,7 @@ import hmac
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import socket
@@ -81,7 +82,7 @@ IS_WINDOWS = sys.platform == "win32"
 
 # Reported to the app so Settings can show what this agent supports and older
 # app/agent pairs can explain when a feature needs an updated agent.
-AGENT_VERSION = "1.1"
+AGENT_VERSION = "1.2"
 AGENT_FEATURES = [
     "Live stats",
     "Downloads",
@@ -109,7 +110,14 @@ AGENT_FEATURES = [
     "Torrent controls",
     "Activity log",
     "Wake-on-LAN info",
+    "Agent self-update",
 ]
+
+# Where the app's Update agent button gets a newer agent from.
+AGENT_UPDATE_URL = (
+    "https://raw.githubusercontent.com/Frosty9999/pc-commander/main/server/pc_commander_server.py"
+)
+AGENT_SCRIPT_PATH = os.path.abspath(__file__)
 
 
 # --------------------------------------------------------------------------
@@ -3056,6 +3064,8 @@ class ActivityLog:
 
 def _activity_label(path, data):
     """A short description of the action a POST carries, for the activity log."""
+    if path == "/api/agent/update":
+        return "update the agent"
     if path == "/api/action":
         return str(data.get("action") or "action")
     if path == "/api/processes/kill":
@@ -3143,6 +3153,106 @@ CLIPHIST = ClipboardHistory()
 
 def _json_bytes(payload):
     return json.dumps(payload).encode("utf-8")
+
+
+# --------------------------------------------------------------------------
+# Self-update
+# --------------------------------------------------------------------------
+
+
+def _version_tuple(version):
+    parts = []
+    for piece in str(version).split("."):
+        try:
+            parts.append(int(piece))
+        except ValueError:
+            parts.append(0)
+    while len(parts) < 2:
+        parts.append(0)
+    return tuple(parts)
+
+
+def _fetch_latest_agent():
+    """Downloads the agent script from GitHub and returns (text, version)."""
+    req = urllib.request.Request(AGENT_UPDATE_URL, headers={"User-Agent": "PCCommanderAgent"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        raw = resp.read()
+    if len(raw) > 2 * 1024 * 1024:
+        raise RuntimeError("the downloaded file is too large to be the agent")
+    text = raw.decode("utf-8")
+    if "AGENT_VERSION" not in text or "def main()" not in text:
+        raise RuntimeError("the downloaded file doesn't look like the PC Commander agent")
+    try:
+        compile(text, "pc_commander_server.py", "exec")
+    except SyntaxError as e:
+        raise RuntimeError(f"the downloaded agent has a syntax error: {e}")
+    match = re.search(r'^AGENT_VERSION\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if not match:
+        raise RuntimeError("the downloaded agent doesn't report a version")
+    return text, match.group(1)
+
+
+def check_agent_update():
+    """Compares this agent's version with the one published on GitHub."""
+    _, latest = _fetch_latest_agent()
+    current = AGENT_VERSION
+    return {
+        "current": current,
+        "latest": latest,
+        "available": _version_tuple(latest) > _version_tuple(current),
+        "url": AGENT_UPDATE_URL,
+    }
+
+
+def install_agent_update():
+    """Downloads the latest agent, replaces this script and restarts the process."""
+    text, latest = _fetch_latest_agent()
+    current = AGENT_VERSION
+    if _version_tuple(latest) <= _version_tuple(current):
+        return {
+            "ok": True,
+            "current": current,
+            "latest": latest,
+            "updated": False,
+            "message": f"already on version {current}",
+        }
+    tmp_path = AGENT_SCRIPT_PATH + ".new"
+    with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp_path, AGENT_SCRIPT_PATH)
+    print(f"[update] installed agent {latest} (was {current})")
+    threading.Timer(1.0, _restart_agent).start()
+    return {
+        "ok": True,
+        "current": current,
+        "latest": latest,
+        "updated": True,
+        "message": f"updated to version {latest}; restarting",
+    }
+
+
+def _restart_agent():
+    """Exits this process and makes sure a fresh agent starts with the new script."""
+    print("[update] restarting agent")
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    if os.environ.get("PC_COMMANDER_TRAY") == "1":
+        # The tray launcher starts a new agent as soon as this process exits.
+        os._exit(0)
+    try:
+        kwargs = {"cwd": BASE_DIR, "close_fds": True}
+        if IS_WINDOWS:
+            kwargs["creationflags"] = (
+                getattr(subprocess, "DETACHED_PROCESS", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            )
+        subprocess.Popen([sys.executable, AGENT_SCRIPT_PATH], **kwargs)
+    except Exception as e:
+        print(f"[update] could not start the new agent: {e}")
+    os._exit(0)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3348,6 +3458,11 @@ class Handler(BaseHTTPRequestHandler):
             })
         elif self.path == "/api/shortcuts":
             self._send(200, shortcuts_snapshot())
+        elif self.path == "/api/agent/update":
+            try:
+                self._send(200, check_agent_update())
+            except Exception as e:
+                self._send(502, {"error": f"Could not check GitHub for a newer agent: {e}"})
         elif self.path == "/api/config":
             # Only what the phone needs to render the UI.
             self._send(200, {
@@ -3508,6 +3623,11 @@ class Handler(BaseHTTPRequestHandler):
             payload = {"ok": True, "message": message}
             payload.update(shortcuts_snapshot())
             return 200, payload
+        if self.path == "/api/agent/update":
+            try:
+                return 200, install_agent_update()
+            except Exception as e:
+                raise RuntimeError(f"Could not update the agent from GitHub: {e}")
         return 404, {"error": "not found"}
 
     def do_POST(self):
@@ -3548,7 +3668,16 @@ def _candidate_addresses():
 
 def main():
     port = int(CFG.get("port", 8765))
-    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    # After a self-update the old process may still hold the port for a moment.
+    deadline = time.time() + 10
+    while True:
+        try:
+            server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+            break
+        except OSError:
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.5)
     host = socket.gethostname()
     token = CFG.get("token", "")
     print()

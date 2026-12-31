@@ -38,9 +38,17 @@ if (-not (Test-Path $script:logPath)) {
     New-Item -ItemType File -Path $script:logPath -Force | Out-Null
 }
 
-$script:agent = Start-Process -FilePath $python `
-    -ArgumentList "`"$($script:serverPath)`"" `
-    -WorkingDirectory $script:dir -WindowStyle Hidden -PassThru
+$script:quitting = $false
+
+function Start-Agent {
+    # The agent checks this so a self-update can simply exit and be restarted here.
+    $env:PC_COMMANDER_TRAY = '1'
+    return Start-Process -FilePath $python `
+        -ArgumentList "`"$($script:serverPath)`"" `
+        -WorkingDirectory $script:dir -WindowStyle Hidden -PassThru
+}
+
+$script:agent = Start-Agent
 
 $script:notify = New-Object System.Windows.Forms.NotifyIcon
 $script:notify.Icon = [System.Drawing.SystemIcons]::Application
@@ -62,6 +70,8 @@ $openLogs.Add_Click({
 $quit = New-Object System.Windows.Forms.ToolStripMenuItem
 $quit.Text = 'Quit'
 $quit.Add_Click({
+    $script:quitting = $true
+    try { if ($script:watch) { $script:watch.Stop() } } catch { }
     try {
         if ($script:agent -and -not $script:agent.HasExited) {
             Stop-Process -Id $script:agent.Id -Force -ErrorAction SilentlyContinue
@@ -79,7 +89,21 @@ $quit.Add_Click({
 $script:notify.ContextMenuStrip = $menu
 $script:notify.Visible = $true
 
+# Keep a fresh agent running: a self-update stops the old process and expects one back.
+$script:watch = New-Object System.Windows.Forms.Timer
+$script:watch.Interval = 2000
+$script:watch.Add_Tick({
+    if ($script:quitting) { return }
+    try {
+        if (-not $script:agent -or $script:agent.HasExited) {
+            $script:agent = Start-Agent
+        }
+    } catch { }
+})
+$script:watch.Start()
+
 [System.Windows.Forms.Application]::Run((New-Object System.Windows.Forms.ApplicationContext))
+try { $script:watch.Stop() } catch { }
 
 # If the tray ends some other way, don't leave the agent orphaned.
 try {

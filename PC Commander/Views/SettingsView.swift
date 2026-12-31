@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var pendingRemoval: ShortcutRemoval?
     @State private var shortcutError: String?
     @State private var showStartup = false
+    @State private var showAgentUpdateConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -50,7 +51,20 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .task(id: app.isReachable) {
                 await loadShortcuts()
-                if app.isReachable { app.refreshConfig() }
+                if app.isReachable {
+                    app.refreshConfig()
+                    await app.checkAgentUpdate()
+                }
+            }
+            .alert("Update the PC's agent?", isPresented: $showAgentUpdateConfirm) {
+                Button("Update") {
+                    Task { await app.updateAgent() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                if let info = app.agentUpdateInfo {
+                    Text("The PC downloads version \(info.latest) (it has \(info.current)) and restarts the agent. The app reconnects in a few seconds.")
+                }
             }
             .sheet(isPresented: $editing) {
                 EditConnectionView()
@@ -126,7 +140,7 @@ struct SettingsView: View {
     // MARK: - Compatibility
 
     /// The app's expected agent version, shown only to explain an update.
-    private static let expectedAgentVersion = "1.1"
+    private static let expectedAgentVersion = "1.2"
 
     private var compatibilityCard: some View {
         Card {
@@ -167,7 +181,80 @@ struct SettingsView: View {
                             .font(.footnote)
                             .foregroundStyle(Theme.dimText)
                     }
+                    Divider().overlay(Theme.cardStroke)
+                    agentUpdateSection
                 }
+            }
+        }
+    }
+
+    // MARK: - Agent update
+
+    @ViewBuilder
+    private var agentUpdateSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let info = app.agentUpdateInfo {
+                row("Latest on GitHub", info.latest, mono: true)
+            }
+            if app.isUpdatingAgent {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .tint(Theme.cyan)
+                    Text("Updating the agent…")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.dimText)
+                }
+            } else if let info = app.agentUpdateInfo, info.available {
+                Button {
+                    showAgentUpdateConfirm = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Text("Update agent to \(info.latest)")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                    }
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Theme.cyan.opacity(0.15))
+                    )
+                    .foregroundStyle(Theme.cyan)
+                }
+                .buttonStyle(.plain)
+                .disabled(!app.isReachable || app.isUpdatingAgent)
+            } else if app.isCheckingAgentUpdate {
+                Text("Checking GitHub for a newer agent…")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.dimText)
+            } else if let info = app.agentUpdateInfo {
+                Text("The agent is up to date (version \(info.current)).")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.dimText)
+            } else if let error = app.agentUpdateError {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.amber)
+                Button {
+                    Task { await app.checkAgentUpdate() }
+                } label: {
+                    Label("Check again", systemImage: "arrow.clockwise")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.cyan)
+                }
+                .buttonStyle(.plain)
+            }
+            if app.agentUpdateInfo != nil, let error = app.agentUpdateError {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.amber)
+            }
+            if let message = app.agentUpdateMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.green)
             }
         }
     }
